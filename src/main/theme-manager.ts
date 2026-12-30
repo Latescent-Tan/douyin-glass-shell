@@ -7,6 +7,7 @@ import {
   validateAndFilterCss,
   validateThemeManifest,
 } from '../validator';
+import type { AppearanceStore, BackgroundSizeMode, UserAppearance } from './appearance-store';
 
 export interface ThemeSummary {
   id: string;
@@ -27,6 +28,12 @@ export interface ThemeApplyResult {
   error?: string;
 }
 
+export interface ActiveCssKeys {
+  themeCssKey: string | null;
+  backgroundCssKey: string | null;
+  appearanceCssKey: string | null;
+}
+
 interface BuildCssResult {
   ok: boolean;
   css: string;
@@ -35,14 +42,31 @@ interface BuildCssResult {
   error?: string;
 }
 
+function mapBackgroundSize(mode: BackgroundSizeMode): string {
+  switch (mode) {
+    case 'contain':
+      return 'contain';
+    case 'center':
+      return 'auto';
+    case 'cover':
+    default:
+      return 'cover';
+  }
+}
+
 export class ThemeManager {
   private readonly themesRootDir: string;
+  private readonly appearanceStore: AppearanceStore | null;
   private currentThemeId = 'default';
-  private currentCssKey: string | null = null;
+  private themeCssKey: string | null = null;
+  private backgroundCssKey: string | null = null;
+  private appearanceCssKey: string | null = null;
+  private cssOpQueue: Promise<void> = Promise.resolve();
   private readonly changeListeners = new Set<(themeId: string) => void>();
 
-  constructor(themesRootDir: string) {
+  constructor(themesRootDir: string, appearanceStore?: AppearanceStore) {
     this.themesRootDir = path.resolve(themesRootDir);
+    this.appearanceStore = appearanceStore ?? null;
   }
 
   public getCurrentThemeId(): string {
@@ -50,7 +74,15 @@ export class ThemeManager {
   }
 
   public getCurrentCssKey(): string | null {
-    return this.currentCssKey;
+    return this.themeCssKey ?? this.appearanceCssKey ?? this.backgroundCssKey;
+  }
+
+  public getActiveCssKeys(): ActiveCssKeys {
+    return {
+      themeCssKey: this.themeCssKey,
+      backgroundCssKey: this.backgroundCssKey,
+      appearanceCssKey: this.appearanceCssKey,
+    };
   }
 
   public onChange(listener: (themeId: string) => void): () => void {
@@ -64,6 +96,15 @@ export class ThemeManager {
     for (const listener of this.changeListeners) {
       listener(this.currentThemeId);
     }
+  }
+
+  private enqueueCssOp<T>(operation: () => Promise<T>): Promise<T> {
+    const run = this.cssOpQueue.then(operation, operation);
+    this.cssOpQueue = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
   }
 
   private isInsideRoot(targetPath: string, rootPath: string): boolean {
@@ -228,23 +269,193 @@ export class ThemeManager {
     };
   }
 
-  private async removeActiveCss(webContents: WebContents): Promise<void> {
-    if (!this.currentCssKey) {
-      return;
+  private buildBackgroundCss(appearance: UserAppearance, dataUrl: string): string {
+    const cssSize = mapBackgroundSize(appearance.backgroundSize);
+    return [
+      'html {',
+      `  background-image: url("${dataUrl}") !important;`,
+      '  background-position: center center !important;',
+      '  background-repeat: no-repeat !important;',
+      '  background-attachment: fixed !important;',
+      `  background-size: ${cssSize} !important;`,
+      '  background-color: #0e0f14 !important;',
+      '}',
+    ].join('\n');
+  }
+
+  private buildAppearanceCss(appearance: UserAppearance, hasBackgroundImage: boolean): string {
+    const cssSize = mapBackgroundSize(appearance.backgroundSize);
+    const lines: string[] = [
+      ':root {',
+      `  --dy-skin-bg-opacity: ${appearance.bgOpacity};`,
+      `  --dy-skin-blur: ${appearance.blurPx}px;`,
+      `  --dy-skin-radius: ${appearance.radiusPx}px;`,
+      `  --dy-skin-accent: ${appearance.accentColor};`,
+      `  --dy-skin-bg-size: ${cssSize};`,
+      '}',
+      '',
+      'body {',
+      '  background-color: rgba(14, 15, 20, var(--dy-skin-bg-opacity)) !important;',
+      '  min-height: 100vh !important;',
+      '}',
+      '',
+      '#root,',
+      '#douyin-right-container,',
+      'main {',
+      '  background-color: transparent !important;',
+      '}',
+      '',
+      'header,',
+      '[role="banner"] {',
+      '  background-color: rgba(18, 20, 26, var(--dy-skin-bg-opacity)) !important;',
+      '  backdrop-filter: blur(var(--dy-skin-blur)) saturate(140%) !important;',
+      '  -webkit-backdrop-filter: blur(var(--dy-skin-blur)) saturate(140%) !important;',
+      '}',
+      '',
+      'nav,',
+      'aside,',
+      '[role="navigation"] {',
+      '  background-color: rgba(16, 18, 24, var(--dy-skin-bg-opacity)) !important;',
+      '  backdrop-filter: blur(var(--dy-skin-blur)) !important;',
+      '  -webkit-backdrop-filter: blur(var(--dy-skin-blur)) !important;',
+      '}',
+      '',
+      '[role="dialog"],',
+      '[role="menu"],',
+      '[role="listbox"] {',
+      '  background-color: rgba(20, 22, 30, calc(var(--dy-skin-bg-opacity) + 0.1)) !important;',
+      '  backdrop-filter: blur(var(--dy-skin-blur)) saturate(150%) !important;',
+      '  -webkit-backdrop-filter: blur(var(--dy-skin-blur)) saturate(150%) !important;',
+      '  border-radius: var(--dy-skin-radius) !important;',
+      '}',
+      '',
+      'video,',
+      'input[type="text"],',
+      'input[type="search"],',
+      'textarea,',
+      '[role="search"] {',
+      '  border-radius: var(--dy-skin-radius) !important;',
+      '}',
+      '',
+      'input[type="text"]:focus,',
+      'input[type="search"]:focus,',
+      'textarea:focus {',
+      '  outline-color: var(--dy-skin-accent) !important;',
+      '  border-color: var(--dy-skin-accent) !important;',
+      '}',
+      '',
+      '::selection {',
+      '  background-color: var(--dy-skin-accent);',
+      '  color: #ffffff;',
+      '}',
+      '',
+      ':focus-visible {',
+      '  outline-color: var(--dy-skin-accent);',
+      '}',
+      '',
+      '::-webkit-scrollbar-thumb:hover {',
+      '  background: var(--dy-skin-accent);',
+      '}',
+    ];
+
+    if (hasBackgroundImage) {
+      lines.push(
+        '',
+        'body > div,',
+        '#douyin-header,',
+        '[data-e2e="feed-active-video"] {',
+        '  background-color: transparent !important;',
+        '}',
+      );
     }
 
-    const keyToRemove = this.currentCssKey;
-    this.currentCssKey = null;
+    return lines.join('\n');
+  }
 
-    if (webContents.isDestroyed()) {
+  private async removeKey(webContents: WebContents, key: string | null): Promise<void> {
+    if (!key || webContents.isDestroyed()) {
       return;
     }
-
     try {
-      await webContents.removeInsertedCSS(keyToRemove);
+      await webContents.removeInsertedCSS(key);
     } catch {
       // Stale key after navigation or reload can be safely ignored.
     }
+  }
+
+  private async applyBackgroundLayerUnsafe(
+    webContents: WebContents,
+    appearance: UserAppearance,
+    dataUrl: string | null,
+  ): Promise<void> {
+    const oldKey = this.backgroundCssKey;
+    this.backgroundCssKey = null;
+
+    if (!appearance.appearanceEnabled || !dataUrl) {
+      await this.removeKey(webContents, oldKey);
+      return;
+    }
+
+    const css = this.buildBackgroundCss(appearance, dataUrl);
+    const nextKey = await webContents.insertCSS(css);
+    this.backgroundCssKey = nextKey;
+    await this.removeKey(webContents, oldKey);
+  }
+
+  private async applyAppearanceLayerUnsafe(
+    webContents: WebContents,
+    appearance: UserAppearance,
+    hasBackgroundImage: boolean,
+  ): Promise<void> {
+    const oldKey = this.appearanceCssKey;
+    this.appearanceCssKey = null;
+
+    if (!appearance.appearanceEnabled) {
+      await this.removeKey(webContents, oldKey);
+      return;
+    }
+
+    const css = this.buildAppearanceCss(appearance, hasBackgroundImage);
+    const nextKey = await webContents.insertCSS(css);
+    this.appearanceCssKey = nextKey;
+    await this.removeKey(webContents, oldKey);
+  }
+
+  public async applyAppearance(
+    webContents: WebContents,
+    options?: { backgroundChanged?: boolean },
+  ): Promise<void> {
+    if (!this.appearanceStore || webContents.isDestroyed()) {
+      return;
+    }
+
+    await this.enqueueCssOp(async () => {
+      if (webContents.isDestroyed() || !this.appearanceStore) {
+        return;
+      }
+
+      const appearance = this.appearanceStore.getAppearance();
+      const dataUrl = this.appearanceStore.getBackgroundDataUrl();
+
+      if (!appearance.appearanceEnabled) {
+        await this.removeKey(webContents, this.backgroundCssKey);
+        this.backgroundCssKey = null;
+        await this.removeKey(webContents, this.appearanceCssKey);
+        this.appearanceCssKey = null;
+        return;
+      }
+
+      const shouldRefreshBg =
+        Boolean(options?.backgroundChanged) ||
+        (dataUrl !== null && this.backgroundCssKey === null) ||
+        (dataUrl === null && this.backgroundCssKey !== null);
+
+      if (shouldRefreshBg) {
+        await this.applyBackgroundLayerUnsafe(webContents, appearance, dataUrl);
+      }
+
+      await this.applyAppearanceLayerUnsafe(webContents, appearance, dataUrl !== null);
+    });
   }
 
   public async applyTheme(webContents: WebContents, themeId: string): Promise<ThemeApplyResult> {
@@ -269,14 +480,39 @@ export class ThemeManager {
       };
     }
 
-    await this.removeActiveCss(webContents);
+    await this.enqueueCssOp(async () => {
+      if (webContents.isDestroyed()) {
+        return;
+      }
 
-    if (built.css.length > 0) {
-      const insertedKey = await webContents.insertCSS(built.css);
-      this.currentCssKey = insertedKey;
-    }
+      const oldThemeKey = this.themeCssKey;
+      this.themeCssKey = null;
 
-    this.currentThemeId = themeId;
+      if (built.css.length > 0) {
+        this.themeCssKey = await webContents.insertCSS(built.css);
+      }
+      await this.removeKey(webContents, oldThemeKey);
+
+      this.currentThemeId = themeId;
+
+      if (this.appearanceStore) {
+        const appearance = this.appearanceStore.updateAppearance({
+          activeThemeId: themeId,
+          appearanceEnabled: true,
+        });
+        const dataUrl = this.appearanceStore.getBackgroundDataUrl();
+
+        // Keep background and appearance overrides layered AFTER the base theme CSS.
+        if (dataUrl !== null) {
+          await this.applyBackgroundLayerUnsafe(webContents, appearance, dataUrl);
+        } else {
+          await this.removeKey(webContents, this.backgroundCssKey);
+          this.backgroundCssKey = null;
+        }
+        await this.applyAppearanceLayerUnsafe(webContents, appearance, dataUrl !== null);
+      }
+    });
+
     this.emitChange();
 
     return {
@@ -288,8 +524,24 @@ export class ThemeManager {
   }
 
   public async resetTheme(webContents: WebContents): Promise<ThemeApplyResult> {
-    await this.removeActiveCss(webContents);
-    this.currentThemeId = 'default';
+    await this.enqueueCssOp(async () => {
+      const oldTheme = this.themeCssKey;
+      const oldBg = this.backgroundCssKey;
+      const oldAppearance = this.appearanceCssKey;
+      this.themeCssKey = null;
+      this.backgroundCssKey = null;
+      this.appearanceCssKey = null;
+
+      await this.removeKey(webContents, oldAppearance);
+      await this.removeKey(webContents, oldBg);
+      await this.removeKey(webContents, oldTheme);
+
+      this.currentThemeId = 'default';
+      if (this.appearanceStore) {
+        this.appearanceStore.markRolledBackToDefault();
+      }
+    });
+
     this.emitChange();
 
     return {
@@ -301,10 +553,29 @@ export class ThemeManager {
   }
 
   public async reapplyCurrentTheme(webContents: WebContents): Promise<void> {
-    this.currentCssKey = null;
-    if (this.currentThemeId === 'default' || webContents.isDestroyed()) {
+    this.themeCssKey = null;
+    this.backgroundCssKey = null;
+    this.appearanceCssKey = null;
+
+    if (webContents.isDestroyed()) {
       return;
     }
-    await this.applyTheme(webContents, this.currentThemeId);
+
+    if (this.appearanceStore) {
+      const appearance = this.appearanceStore.getAppearance();
+      if (!appearance.appearanceEnabled) {
+        return;
+      }
+      if (this.currentThemeId !== 'default') {
+        await this.applyTheme(webContents, this.currentThemeId);
+      } else {
+        await this.applyAppearance(webContents, { backgroundChanged: true });
+      }
+      return;
+    }
+
+    if (this.currentThemeId !== 'default') {
+      await this.applyTheme(webContents, this.currentThemeId);
+    }
   }
 }

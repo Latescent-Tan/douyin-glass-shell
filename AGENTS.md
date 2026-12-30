@@ -53,7 +53,12 @@
   - `CssFilterResult`
   - `validateThemeManifest` / `validateAndFilterCss`
 - **`src/main/ipc.ts`**：
-  - `IPC_CHANNELS` 常量（`themes:list`、`themes:apply`、`themes:reset`、`themes:changed`、`window:minimize`、`window:toggle-maximize`、`window:close`、`window:set-material`、`panel:toggle`）
+  - `IPC_CHANNELS` 常量：
+    - 皮肤与窗口：`themes:list`、`themes:apply`、`themes:reset`、`themes:changed`、`window:minimize`、`window:toggle-maximize`、`window:close`、`window:set-material`、`panel:toggle`
+    - 自定义外观（仅限控制面板窗口 `panelWindow` 调用）：`appearance:get`、`appearance:update`、`appearance:pickImage`、`appearance:clearImage`、`appearance:reset`、`appearance:changed`
+- **`src/main/appearance-store.ts`**：
+  - 本地图片校验（后缀 + 15 MB 限制 + 文件头魔数检查）、拷贝至 `userData/custom-backgrounds/`、参数原子持久化至 `userData/user-appearance.json`
+  - 严禁通过 `webRequest` 改包放行自定义协议；背景图通过主进程 `data:image/...;base64,...` 注入独立 CSS 层
 
 ## 四、验证命令
 

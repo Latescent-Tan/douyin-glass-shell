@@ -7,7 +7,8 @@
 ## 核心特性
 
 - **原生毛玻璃窗口**：无边框设计（`frame: false` + `titleBarStyle: 'hidden'` + `titleBarOverlay`），Windows 11 下默认启用 `backgroundMaterial: 'mica'`，并支持在控制面板切换 `mica` / `acrylic` / `none`。
-- **毫秒级无刷新热切换**：通过 `webContents.insertCSS` / `webContents.removeInsertedCSS` 管理当前注入的 `cssKey`，切换皮肤不重载页面、不打断正在播放的视频。
+- **毫秒级无刷新热切换**：采用三层独立 `webContents.insertCSS` / `webContents.removeInsertedCSS` 通道（主题层 + 背景图缓存层 + 外观变量微调层）并串行调度，切换皮肤或拖动滑块不重载页面、不打断正在播放的视频。
+- **自定义本地背景图与实时外观微调**：通过主进程 `dialog.showOpenDialog` 选择 `png` / `jpg` / `jpeg` / `webp` / `gif` 图片，校验文件头魔数与体积（≤15 MB）后复制到 `app.getPath('userData')/custom-backgrounds/`，以安全 `data:` URL 注入；支持缩放模式（铺满 / 适应 / 居中）、遮罩浓度、毛玻璃模糊度（`0px`–`40px`）、卡片圆角（`0px`–`24px`）、强调色与窗口材质切换，并自动持久化到 `user-appearance.json`。
 - **纯 CSS 安全模型**：`themes/` 下仅允许 `theme.json`、`style.css` 与 `assets/` 静态资源；内置校验器强制要求 `permissions: []`，拦截 `@import` 与远程 `url(...)` 引用。
 - **防翻车一键回滚**：随时按下 `Ctrl+Shift+R` 立即清除所有注入 CSS 并恢复 `default` 基准主题。
 - **严格 Electron 安全基线**：全窗口强制 `contextIsolation: true`、`nodeIntegration: false`、`sandbox: true`、`webSecurity: true`。
@@ -25,11 +26,13 @@ douyin-glass-shell/
 │   └── copy-renderer.js      # 复制控制面板静态 HTML/CSS 至 dist/renderer/
 ├── src/
 │   ├── main/
-│   │   ├── index.ts          # 无边框 Mica 窗口、托盘、快捷键、加载抖音网页
-│   │   ├── ipc.ts            # 皮肤与窗口控制 IPC 通道
-│   │   └── theme-manager.ts  # 扫描、校验、拼装 :root 变量、insertCSS 热切换
+│   │   ├── appearance-store.ts # 自定义背景图安全导入与 user-appearance.json 持久化
+│   │   ├── index.ts            # 无边框 Mica 窗口、托盘、快捷键、加载抖音网页
+│   │   ├── ipc.ts              # 皮肤、窗口与自定义外观 IPC 通道
+│   │   └── theme-manager.ts    # 三层 CSS 热切换（主题 / 背景图 / 外观微调）
 │   ├── preload/
-│   │   └── douyin.ts         # 最小权限 contextBridge API
+│   │   ├── douyin.ts           # 主窗口最小权限 contextBridge API
+│   │   └── panel.ts            # 控制面板专用 contextBridge API（含 appearance:*）
 │   ├── validator/
 │   │   └── index.ts          # theme.json 与 CSS 安全校验（零 Electron 依赖）
 │   └── renderer/

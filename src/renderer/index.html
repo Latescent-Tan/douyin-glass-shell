@@ -7,13 +7,13 @@
       http-equiv="Content-Security-Policy"
       content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data:;"
     />
-    <title>皮肤控制面板</title>
+    <title>皮肤与外观控制面板</title>
     <link rel="stylesheet" href="./panel.css" />
   </head>
   <body>
     <header class="titlebar">
       <div class="titlebar-title">
-        <span class="dot"></span>
+        <span id="accent-dot" class="dot"></span>
         <span>douyin-glass-shell</span>
       </div>
       <div class="window-actions">
@@ -34,19 +34,84 @@
 
       <section class="section">
         <div class="section-header">
+          <h2>自定义背景</h2>
+          <span class="hint">PNG / JPG / WEBP / GIF</span>
+        </div>
+
+        <div id="bg-preview" class="bg-preview empty">
+          <span id="bg-preview-label" class="bg-preview-label">未设置自定义背景图</span>
+        </div>
+
+        <div class="bg-actions">
+          <button id="btn-pick-bg" class="primary-btn" type="button">选择本地图片</button>
+          <button id="btn-clear-bg" class="secondary-btn" type="button" disabled>清除背景</button>
+        </div>
+
+        <div class="sub-label">背景缩放模式</div>
+        <div class="segmented-row">
+          <button class="seg-btn" data-bg-size="cover" type="button">铺满</button>
+          <button class="seg-btn" data-bg-size="contain" type="button">适应</button>
+          <button class="seg-btn" data-bg-size="center" type="button">居中</button>
+        </div>
+      </section>
+
+      <section class="section">
+        <div class="section-header">
+          <h2>实时外观微调</h2>
+          <span class="hint">拖动即时生效</span>
+        </div>
+
+        <div class="control-item">
+          <div class="control-label">
+            <span>遮罩浓度 / 不透明度</span>
+            <span id="val-opacity" class="control-value">65%</span>
+          </div>
+          <input id="slider-opacity" type="range" min="5" max="98" step="1" value="65" />
+        </div>
+
+        <div class="control-item">
+          <div class="control-label">
+            <span>毛玻璃模糊度 (Blur)</span>
+            <span id="val-blur" class="control-value">16px</span>
+          </div>
+          <input id="slider-blur" type="range" min="0" max="40" step="1" value="16" />
+        </div>
+
+        <div class="control-item">
+          <div class="control-label">
+            <span>界面卡片圆角</span>
+            <span id="val-radius" class="control-value">12px</span>
+          </div>
+          <input id="slider-radius" type="range" min="0" max="24" step="1" value="12" />
+        </div>
+
+        <div class="control-item color-row">
+          <span>主题强调色</span>
+          <div class="color-picker-wrap">
+            <span id="val-accent" class="control-value">#fe2c55</span>
+            <input id="input-accent" type="color" value="#fe2c55" aria-label="主题强调色" />
+          </div>
+        </div>
+      </section>
+
+      <section class="section">
+        <div class="section-header">
           <h2>Windows 材质</h2>
           <span class="hint">Win11 原生</span>
         </div>
-        <div class="material-row">
-          <button class="mat-btn" data-material="mica">Mica</button>
-          <button class="mat-btn" data-material="acrylic">Acrylic</button>
-          <button class="mat-btn" data-material="none">关闭</button>
+        <div class="segmented-row">
+          <button class="seg-btn" data-material="mica" type="button">Mica</button>
+          <button class="seg-btn" data-material="acrylic" type="button">Acrylic</button>
+          <button class="seg-btn" data-material="none" type="button">关闭</button>
         </div>
       </section>
     </main>
 
     <footer class="footer">
-      <button id="btn-reset" class="reset-btn">一键还原默认 (Ctrl+Shift+R)</button>
+      <div class="footer-actions">
+        <button id="btn-reset-appearance" class="secondary-btn" type="button">重置外观参数</button>
+        <button id="btn-reset" class="reset-btn" type="button">一键还原 (Ctrl+Shift+R)</button>
+      </div>
       <div id="status-text" class="status-text">就绪</div>
     </footer>
 

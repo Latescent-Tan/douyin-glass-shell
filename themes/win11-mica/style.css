@@ -1,12 +1,16 @@
 /*
  * win11-mica — Windows 11 暗色毛玻璃示例主题（纯 CSS）
  * 仅使用 --dy-skin-* 变量与语义化 / ARIA 选择器，避免依赖构建 Hash 类名。
+ * 注意：不覆盖 html 的 background-image，以便自定义背景图与原生 Mica 透出。
  */
 
-html,
+html {
+  color-scheme: dark;
+}
+
 body {
   background-color: rgba(14, 15, 20, var(--dy-skin-bg-opacity)) !important;
-  color-scheme: dark;
+  min-height: 100vh;
 }
 
 /* 顶部导航栏：半透明磨砂 + 可拖拽窗口区域（保持交互元素不可拖拽） */
@@ -31,7 +35,7 @@ header [role="search"],
   -webkit-app-region: no-drag;
 }
 
-/* 侧边导航与主内容区透明化，透出 Windows 11 原生 Mica 材质 */
+/* 侧边导航与主内容区透明化，透出自定义背景图或 Windows 11 原生 Mica 材质 */
 nav,
 aside,
 [role="navigation"] {
@@ -41,6 +45,8 @@ aside,
   border-right: 1px solid rgba(255, 255, 255, 0.06) !important;
 }
 
+#root,
+#douyin-right-container,
 main {
   background-color: transparent !important;
 }
@@ -49,7 +55,7 @@ main {
 [role="dialog"],
 [role="menu"],
 [role="listbox"] {
-  background-color: rgba(20, 22, 30, 0.78) !important;
+  background-color: rgba(20, 22, 30, calc(var(--dy-skin-bg-opacity) + 0.1)) !important;
   backdrop-filter: blur(var(--dy-skin-blur)) saturate(150%) !important;
   -webkit-backdrop-filter: blur(var(--dy-skin-blur)) saturate(150%) !important;
   border: 1px solid rgba(255, 255, 255, 0.12) !important;

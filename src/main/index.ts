@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import {
   app,
@@ -10,11 +12,11 @@ import {
   shell,
   Tray,
 } from 'electron';
+import { AppearanceStore } from './appearance-store';
 import { registerIpcHandlers } from './ipc';
 import { ThemeManager } from './theme-manager';
 
 const DOUYIN_URL = 'https://www.douyin.com';
-const STARTUP_THEME_ID = 'win11-mica';
 const FALLBACK_THEME_ID = 'default';
 const RESET_ACCELERATOR = 'CommandOrControl+Shift+R';
 const IS_SMOKE_TEST = process.argv.includes('--smoke-test');
@@ -23,7 +25,13 @@ const themesRootDir = app.isPackaged
   ? path.join(process.resourcesPath, 'themes')
   : path.resolve(app.getAppPath(), 'themes');
 
-const themeManager = new ThemeManager(themesRootDir);
+const smokeTempDir = IS_SMOKE_TEST
+  ? fs.mkdtempSync(path.join(os.tmpdir(), 'douyin-glass-shell-smoke-'))
+  : null;
+
+const userDataDir = smokeTempDir ?? app.getPath('userData');
+const appearanceStore = new AppearanceStore(userDataDir);
+const themeManager = new ThemeManager(themesRootDir, appearanceStore);
 
 let mainWindow: BrowserWindow | null = null;
 let panelWindow: BrowserWindow | null = null;
@@ -48,11 +56,10 @@ function createGlassTrayIcon(): Electron.NativeImage {
       const isHighlight = x >= 4 && x <= 11 && y >= 4 && y <= 6;
 
       if (isBorder) {
-        // BGRA on Windows: soft accent border
-        buf[idx] = 0x55; // B
-        buf[idx + 1] = 0x2c; // G
-        buf[idx + 2] = 0xfe; // R
-        buf[idx + 3] = 0xff; // A
+        buf[idx] = 0x55;
+        buf[idx + 1] = 0x2c;
+        buf[idx + 2] = 0xfe;
+        buf[idx + 3] = 0xff;
       } else if (isHighlight) {
         buf[idx] = 0xff;
         buf[idx + 1] = 0xff;
@@ -70,9 +77,9 @@ function createGlassTrayIcon(): Electron.NativeImage {
   return nativeImage.createFromBuffer(buf, { width: size, height: size });
 }
 
-function getStrictWebPreferences(): Electron.WebPreferences {
+function getStrictWebPreferences(preloadFile: 'douyin.js' | 'panel.js'): Electron.WebPreferences {
   return {
-    preload: path.join(__dirname, '../preload/douyin.js'),
+    preload: path.join(__dirname, `../preload/${preloadFile}`),
     contextIsolation: true,
     nodeIntegration: false,
     sandbox: true,
@@ -121,12 +128,11 @@ function registerFocusedResetShortcut(): void {
   if (isResetShortcutRegistered) {
     return;
   }
-  const ok = globalShortcut.register(RESET_ACCELERATOR, () => {
+  isResetShortcutRegistered = globalShortcut.register(RESET_ACCELERATOR, () => {
     if (mainWindow && !mainWindow.isDestroyed()) {
       void themeManager.resetTheme(mainWindow.webContents);
     }
   });
-  isResetShortcutRegistered = ok;
 }
 
 function unregisterFocusedResetShortcut(): void {
@@ -208,21 +214,24 @@ function togglePanelWindow(): void {
     return;
   }
 
+  const savedMaterial = appearanceStore.getAppearance().windowMaterial;
   const panelOptions: BrowserWindowConstructorOptions = {
-    width: 360,
-    height: 490,
-    resizable: false,
+    width: 390,
+    height: 660,
+    minWidth: 360,
+    minHeight: 540,
+    resizable: true,
     frame: false,
     titleBarStyle: 'hidden',
     backgroundColor: '#00000000',
     transparent: false,
     alwaysOnTop: false,
     parent: mainWindow ?? undefined,
-    webPreferences: getStrictWebPreferences(),
+    webPreferences: getStrictWebPreferences('panel.js'),
   };
 
   if (process.platform === 'win32') {
-    panelOptions.backgroundMaterial = 'mica';
+    panelOptions.backgroundMaterial = savedMaterial === 'none' ? 'mica' : savedMaterial;
   }
 
   panelWindow = new BrowserWindow(panelOptions);
@@ -235,6 +244,7 @@ function togglePanelWindow(): void {
 }
 
 function createMainWindow(): BrowserWindow {
+  const savedMaterial = appearanceStore.getAppearance().windowMaterial;
   const windowOptions: BrowserWindowConstructorOptions = {
     width: 1280,
     height: 820,
@@ -251,11 +261,11 @@ function createMainWindow(): BrowserWindow {
     // IMPORTANT: Keep transparent: false when using Windows 11 backgroundMaterial: 'mica'.
     transparent: false,
     show: !IS_SMOKE_TEST,
-    webPreferences: getStrictWebPreferences(),
+    webPreferences: getStrictWebPreferences('douyin.js'),
   };
 
   if (process.platform === 'win32') {
-    windowOptions.backgroundMaterial = 'mica';
+    windowOptions.backgroundMaterial = savedMaterial;
   }
 
   const win = new BrowserWindow(windowOptions);
@@ -285,9 +295,13 @@ function createMainWindow(): BrowserWindow {
     win.webContents.on('dom-ready', () => {
       if (!hasAppliedInitialTheme) {
         hasAppliedInitialTheme = true;
+        const saved = appearanceStore.getAppearance();
+        if (!saved.appearanceEnabled) {
+          return;
+        }
         const themes = themeManager.listThemes();
-        const canUseStartup = themes.some((t) => t.id === STARTUP_THEME_ID && t.isValid);
-        const initialId = canUseStartup ? STARTUP_THEME_ID : FALLBACK_THEME_ID;
+        const canUseSaved = themes.some((t) => t.id === saved.activeThemeId && t.isValid);
+        const initialId = canUseSaved ? saved.activeThemeId : FALLBACK_THEME_ID;
         void themeManager.applyTheme(win.webContents, initialId);
         return;
       }
@@ -296,6 +310,17 @@ function createMainWindow(): BrowserWindow {
   }
 
   return win;
+}
+
+function cleanupSmokeTempDir(): void {
+  if (!smokeTempDir) {
+    return;
+  }
+  try {
+    fs.rmSync(smokeTempDir, { recursive: true, force: true });
+  } catch {
+    // Ignore temp cleanup failures.
+  }
 }
 
 async function runSmokeTest(win: BrowserWindow): Promise<void> {
@@ -311,19 +336,65 @@ async function runSmokeTest(win: BrowserWindow): Promise<void> {
   }
 
   const applyResult = await themeManager.applyTheme(win.webContents, 'win11-mica');
-  if (!applyResult.ok || themeManager.getCurrentCssKey() === null) {
-    throw new Error(`Failed to apply win11-mica theme: ${applyResult.error ?? 'cssKey is null'}`);
+  if (!applyResult.ok || themeManager.getActiveCssKeys().themeCssKey === null) {
+    throw new Error(`Failed to apply win11-mica theme: ${applyResult.error ?? 'themeCssKey is null'}`);
   }
 
+  // Test importing a valid 1x1 PNG into userData/custom-backgrounds/
+  const samplePngPath = path.join(userDataDir, 'sample-bg.png');
+  const onePixelPng = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+    'base64',
+  );
+  fs.writeFileSync(samplePngPath, onePixelPng);
+
+  const imported = appearanceStore.importBackgroundImage(samplePngPath);
+  if (!imported.ok || !imported.appearance.backgroundImagePath) {
+    throw new Error(`Failed to import sample PNG: ${imported.ok ? 'missing path' : imported.error}`);
+  }
+
+  appearanceStore.updateAppearance({
+    bgOpacity: 0.45,
+    blurPx: 24,
+    radiusPx: 16,
+    accentColor: '#00d2ff',
+    backgroundSize: 'contain',
+  });
+
+  await themeManager.applyAppearance(win.webContents, { backgroundChanged: true });
+  const keys = themeManager.getActiveCssKeys();
+  if (!keys.backgroundCssKey || !keys.appearanceCssKey) {
+    throw new Error(`Expected backgroundCssKey and appearanceCssKey to be active: ${JSON.stringify(keys)}`);
+  }
+
+  // Verify user-appearance.json persistence round-trip
+  const reloadedStore = new AppearanceStore(userDataDir);
+  const reloaded = reloadedStore.getAppearance();
+  if (
+    reloaded.bgOpacity !== 0.45 ||
+    reloaded.blurPx !== 24 ||
+    reloaded.radiusPx !== 16 ||
+    reloaded.accentColor !== '#00d2ff' ||
+    reloaded.backgroundSize !== 'contain' ||
+    !reloaded.backgroundImagePath
+  ) {
+    throw new Error(`Appearance persistence mismatch: ${JSON.stringify(reloaded)}`);
+  }
+
+  // Verify Ctrl+Shift+R reset clears ALL 3 injected CSS layers
   const resetResult = await themeManager.resetTheme(win.webContents);
+  const keysAfterReset = themeManager.getActiveCssKeys();
   if (
     !resetResult.ok ||
-    themeManager.getCurrentCssKey() !== null ||
+    keysAfterReset.themeCssKey !== null ||
+    keysAfterReset.backgroundCssKey !== null ||
+    keysAfterReset.appearanceCssKey !== null ||
     themeManager.getCurrentThemeId() !== 'default'
   ) {
-    throw new Error('Failed to reset theme via removeInsertedCSS.');
+    throw new Error(`Failed to fully reset CSS layers: ${JSON.stringify(keysAfterReset)}`);
   }
 
+  cleanupSmokeTempDir();
   console.log('[smoke] PASS');
   app.exit(0);
 }
@@ -360,6 +431,7 @@ if (!gotSingleInstanceLock) {
       cleanupIpc();
       cleanupIpc = null;
     }
+    cleanupSmokeTempDir();
   });
 
   app.on('window-all-closed', () => {
@@ -374,6 +446,7 @@ if (!gotSingleInstanceLock) {
       getPanelWindow: () => panelWindow,
       togglePanel: togglePanelWindow,
       themeManager,
+      appearanceStore,
     });
 
     themeManager.onChange(() => {
@@ -387,6 +460,7 @@ if (!gotSingleInstanceLock) {
       try {
         await runSmokeTest(mainWindow);
       } catch (err) {
+        cleanupSmokeTempDir();
         console.error('[smoke] FAIL:', err);
         app.exit(1);
       }
