@@ -1,38 +1,21 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { WebContents } from 'electron';
+import type {
+  ActiveCssKeys,
+  BackgroundFit,
+  ThemeApplyResult,
+  ThemeManifest,
+  ThemeSummary,
+} from '../shared/types';
 import {
   THEME_ID_PATTERN,
-  type ThemeManifest,
   validateAndFilterCss,
   validateThemeManifest,
 } from '../validator';
-import type { AppearanceStore, BackgroundSizeMode, UserAppearance } from './appearance-store';
+import type { AppearanceStore, UserAppearance } from './appearance-store';
 
-export interface ThemeSummary {
-  id: string;
-  name: string;
-  version: string;
-  author: string;
-  description: string;
-  isValid: boolean;
-  isActive: boolean;
-  validationErrors: string[];
-}
-
-export interface ThemeApplyResult {
-  ok: boolean;
-  activeThemeId: string;
-  warnings: string[];
-  blockedRules: string[];
-  error?: string;
-}
-
-export interface ActiveCssKeys {
-  themeCssKey: string | null;
-  backgroundCssKey: string | null;
-  appearanceCssKey: string | null;
-}
+export type { ActiveCssKeys, ThemeApplyResult, ThemeSummary };
 
 interface BuildCssResult {
   ok: boolean;
@@ -42,7 +25,10 @@ interface BuildCssResult {
   error?: string;
 }
 
-function mapBackgroundSize(mode: BackgroundSizeMode): string {
+const BG_DATA_URL_PLACEHOLDER = '__DY_SKIN_BG_DATA_URL__';
+const SAFE_DATA_IMAGE_URL_PATTERN = /^data:image\/(png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+$/;
+
+function mapBackgroundSize(mode: BackgroundFit): string {
   switch (mode) {
     case 'contain':
       return 'contain';
@@ -58,9 +44,8 @@ export class ThemeManager {
   private readonly themesRootDir: string;
   private readonly appearanceStore: AppearanceStore | null;
   private currentThemeId = 'default';
-  private themeCssKey: string | null = null;
-  private backgroundCssKey: string | null = null;
-  private appearanceCssKey: string | null = null;
+  private currentThemeCssKey: string | null = null;
+  private currentAppearanceCssKey: string | null = null;
   private cssOpQueue: Promise<void> = Promise.resolve();
   private readonly changeListeners = new Set<(themeId: string) => void>();
 
@@ -74,14 +59,15 @@ export class ThemeManager {
   }
 
   public getCurrentCssKey(): string | null {
-    return this.themeCssKey ?? this.appearanceCssKey ?? this.backgroundCssKey;
+    return this.currentThemeCssKey ?? this.currentAppearanceCssKey;
   }
 
   public getActiveCssKeys(): ActiveCssKeys {
     return {
-      themeCssKey: this.themeCssKey,
-      backgroundCssKey: this.backgroundCssKey,
-      appearanceCssKey: this.appearanceCssKey,
+      currentThemeCssKey: this.currentThemeCssKey,
+      currentAppearanceCssKey: this.currentAppearanceCssKey,
+      themeCssKey: this.currentThemeCssKey,
+      appearanceCssKey: this.currentAppearanceCssKey,
     };
   }
 
@@ -243,7 +229,13 @@ export class ThemeManager {
     }
 
     const rawCss = fs.readFileSync(cssPath, 'utf8');
-    const filtered = validateAndFilterCss(rawCss);
+    const varEntries = Object.entries(manifest.variables);
+    const rootBlock =
+      varEntries.length > 0
+        ? `:root {\n${varEntries.map(([k, v]) => `  ${k}: ${v};`).join('\n')}\n}\n\n`
+        : '';
+
+    const filtered = validateAndFilterCss(`${rootBlock}${rawCss}`);
     if (!filtered.ok) {
       return {
         ok: false,
@@ -254,46 +246,54 @@ export class ThemeManager {
       };
     }
 
-    const varEntries = Object.entries(manifest.variables);
-    const rootBlock =
-      varEntries.length > 0
-        ? `:root {\n${varEntries.map(([k, v]) => `  ${k}: ${v};`).join('\n')}\n}\n\n`
-        : '';
-
-    const combinedCss = `${rootBlock}${filtered.css}`.trim();
     return {
       ok: true,
-      css: combinedCss,
+      css: filtered.css.trim(),
       warnings: filtered.warnings,
       blockedRules: filtered.blockedRules,
     };
   }
 
-  private buildBackgroundCss(appearance: UserAppearance, dataUrl: string): string {
-    const cssSize = mapBackgroundSize(appearance.backgroundSize);
-    return [
-      'html {',
-      `  background-image: url("${dataUrl}") !important;`,
-      '  background-position: center center !important;',
-      '  background-repeat: no-repeat !important;',
-      '  background-attachment: fixed !important;',
-      `  background-size: ${cssSize} !important;`,
-      '  background-color: #0e0f14 !important;',
-      '}',
-    ].join('\n');
-  }
+  /**
+   * Builds the validated appearance CSS layer.
+   *
+   * Large base64 data URLs can exceed `MAX_CSS_BYTES` (512 KB) in the validator,
+   * so we validate the stylesheet template with a safe placeholder first, then
+   * substitute the strictly verified `data:image/...;base64,...` URI.
+   */
+  private buildAppearanceCss(appearance: UserAppearance, rawDataUrl: string | null): string | null {
+    const safeDataUrl =
+      rawDataUrl && SAFE_DATA_IMAGE_URL_PATTERN.test(rawDataUrl) ? rawDataUrl : null;
+    const cssSize = mapBackgroundSize(appearance.backgroundFit);
+    const bgVarValue = safeDataUrl ? `url("${BG_DATA_URL_PLACEHOLDER}")` : 'none';
 
-  private buildAppearanceCss(appearance: UserAppearance, hasBackgroundImage: boolean): string {
-    const cssSize = mapBackgroundSize(appearance.backgroundSize);
     const lines: string[] = [
       ':root {',
-      `  --dy-skin-bg-opacity: ${appearance.bgOpacity};`,
+      `  --dy-skin-bg-image: ${bgVarValue};`,
+      `  --dy-skin-bg-opacity: ${appearance.backgroundOpacity};`,
       `  --dy-skin-blur: ${appearance.blurPx}px;`,
-      `  --dy-skin-radius: ${appearance.radiusPx}px;`,
+      `  --dy-skin-radius: ${appearance.borderRadiusPx}px;`,
       `  --dy-skin-accent: ${appearance.accentColor};`,
       `  --dy-skin-bg-size: ${cssSize};`,
       '}',
       '',
+    ];
+
+    if (safeDataUrl) {
+      lines.push(
+        'html {',
+        '  background-image: var(--dy-skin-bg-image) !important;',
+        '  background-position: center center !important;',
+        '  background-repeat: no-repeat !important;',
+        '  background-attachment: fixed !important;',
+        '  background-size: var(--dy-skin-bg-size) !important;',
+        '  background-color: #0e0f14 !important;',
+        '}',
+        '',
+      );
+    }
+
+    lines.push(
       'body {',
       '  background-color: rgba(14, 15, 20, var(--dy-skin-bg-opacity)) !important;',
       '  min-height: 100vh !important;',
@@ -356,9 +356,9 @@ export class ThemeManager {
       '::-webkit-scrollbar-thumb:hover {',
       '  background: var(--dy-skin-accent);',
       '}',
-    ];
+    );
 
-    if (hasBackgroundImage) {
+    if (safeDataUrl) {
       lines.push(
         '',
         'body > div,',
@@ -369,7 +369,16 @@ export class ThemeManager {
       );
     }
 
-    return lines.join('\n');
+    const templateCss = lines.join('\n');
+    const filtered = validateAndFilterCss(templateCss);
+    if (!filtered.ok) {
+      return null;
+    }
+
+    if (!safeDataUrl) {
+      return filtered.css;
+    }
+    return filtered.css.replace(BG_DATA_URL_PLACEHOLDER, () => safeDataUrl);
   }
 
   private async removeKey(webContents: WebContents, key: string | null): Promise<void> {
@@ -383,48 +392,31 @@ export class ThemeManager {
     }
   }
 
-  private async applyBackgroundLayerUnsafe(
+  private async applyAppearanceLayerUnsafe(
     webContents: WebContents,
     appearance: UserAppearance,
     dataUrl: string | null,
   ): Promise<void> {
-    const oldKey = this.backgroundCssKey;
-    this.backgroundCssKey = null;
-
-    if (!appearance.appearanceEnabled || !dataUrl) {
-      await this.removeKey(webContents, oldKey);
-      return;
-    }
-
-    const css = this.buildBackgroundCss(appearance, dataUrl);
-    const nextKey = await webContents.insertCSS(css);
-    this.backgroundCssKey = nextKey;
-    await this.removeKey(webContents, oldKey);
-  }
-
-  private async applyAppearanceLayerUnsafe(
-    webContents: WebContents,
-    appearance: UserAppearance,
-    hasBackgroundImage: boolean,
-  ): Promise<void> {
-    const oldKey = this.appearanceCssKey;
-    this.appearanceCssKey = null;
+    const oldKey = this.currentAppearanceCssKey;
 
     if (!appearance.appearanceEnabled) {
+      this.currentAppearanceCssKey = null;
       await this.removeKey(webContents, oldKey);
       return;
     }
 
-    const css = this.buildAppearanceCss(appearance, hasBackgroundImage);
+    const css = this.buildAppearanceCss(appearance, dataUrl);
+    if (!css) {
+      return;
+    }
+
+    // Zero-flicker swap: insert new stylesheet FIRST, then remove the old key.
     const nextKey = await webContents.insertCSS(css);
-    this.appearanceCssKey = nextKey;
+    this.currentAppearanceCssKey = nextKey;
     await this.removeKey(webContents, oldKey);
   }
 
-  public async applyAppearance(
-    webContents: WebContents,
-    options?: { backgroundChanged?: boolean },
-  ): Promise<void> {
+  public async applyAppearance(webContents: WebContents): Promise<void> {
     if (!this.appearanceStore || webContents.isDestroyed()) {
       return;
     }
@@ -436,25 +428,7 @@ export class ThemeManager {
 
       const appearance = this.appearanceStore.getAppearance();
       const dataUrl = this.appearanceStore.getBackgroundDataUrl();
-
-      if (!appearance.appearanceEnabled) {
-        await this.removeKey(webContents, this.backgroundCssKey);
-        this.backgroundCssKey = null;
-        await this.removeKey(webContents, this.appearanceCssKey);
-        this.appearanceCssKey = null;
-        return;
-      }
-
-      const shouldRefreshBg =
-        Boolean(options?.backgroundChanged) ||
-        (dataUrl !== null && this.backgroundCssKey === null) ||
-        (dataUrl === null && this.backgroundCssKey !== null);
-
-      if (shouldRefreshBg) {
-        await this.applyBackgroundLayerUnsafe(webContents, appearance, dataUrl);
-      }
-
-      await this.applyAppearanceLayerUnsafe(webContents, appearance, dataUrl !== null);
+      await this.applyAppearanceLayerUnsafe(webContents, appearance, dataUrl);
     });
   }
 
@@ -485,12 +459,14 @@ export class ThemeManager {
         return;
       }
 
-      const oldThemeKey = this.themeCssKey;
-      this.themeCssKey = null;
+      const oldThemeKey = this.currentThemeCssKey;
+      let nextThemeKey: string | null = null;
 
+      // Zero-flicker swap: insert new stylesheet FIRST, then remove the old key.
       if (built.css.length > 0) {
-        this.themeCssKey = await webContents.insertCSS(built.css);
+        nextThemeKey = await webContents.insertCSS(built.css);
       }
+      this.currentThemeCssKey = nextThemeKey;
       await this.removeKey(webContents, oldThemeKey);
 
       this.currentThemeId = themeId;
@@ -501,15 +477,8 @@ export class ThemeManager {
           appearanceEnabled: true,
         });
         const dataUrl = this.appearanceStore.getBackgroundDataUrl();
-
-        // Keep background and appearance overrides layered AFTER the base theme CSS.
-        if (dataUrl !== null) {
-          await this.applyBackgroundLayerUnsafe(webContents, appearance, dataUrl);
-        } else {
-          await this.removeKey(webContents, this.backgroundCssKey);
-          this.backgroundCssKey = null;
-        }
-        await this.applyAppearanceLayerUnsafe(webContents, appearance, dataUrl !== null);
+        // Re-insert appearance layer so user overrides stay above the base theme in CSS cascade.
+        await this.applyAppearanceLayerUnsafe(webContents, appearance, dataUrl);
       }
     });
 
@@ -523,18 +492,15 @@ export class ThemeManager {
     };
   }
 
-  public async resetTheme(webContents: WebContents): Promise<ThemeApplyResult> {
+  public async resetAll(webContents: WebContents): Promise<ThemeApplyResult> {
     await this.enqueueCssOp(async () => {
-      const oldTheme = this.themeCssKey;
-      const oldBg = this.backgroundCssKey;
-      const oldAppearance = this.appearanceCssKey;
-      this.themeCssKey = null;
-      this.backgroundCssKey = null;
-      this.appearanceCssKey = null;
+      const oldThemeKey = this.currentThemeCssKey;
+      const oldAppearanceKey = this.currentAppearanceCssKey;
+      this.currentThemeCssKey = null;
+      this.currentAppearanceCssKey = null;
 
-      await this.removeKey(webContents, oldAppearance);
-      await this.removeKey(webContents, oldBg);
-      await this.removeKey(webContents, oldTheme);
+      await this.removeKey(webContents, oldAppearanceKey);
+      await this.removeKey(webContents, oldThemeKey);
 
       this.currentThemeId = 'default';
       if (this.appearanceStore) {
@@ -552,10 +518,14 @@ export class ThemeManager {
     };
   }
 
+  /** Backward-compatible alias for `resetAll()`. */
+  public async resetTheme(webContents: WebContents): Promise<ThemeApplyResult> {
+    return this.resetAll(webContents);
+  }
+
   public async reapplyCurrentTheme(webContents: WebContents): Promise<void> {
-    this.themeCssKey = null;
-    this.backgroundCssKey = null;
-    this.appearanceCssKey = null;
+    this.currentThemeCssKey = null;
+    this.currentAppearanceCssKey = null;
 
     if (webContents.isDestroyed()) {
       return;
@@ -569,7 +539,7 @@ export class ThemeManager {
       if (this.currentThemeId !== 'default') {
         await this.applyTheme(webContents, this.currentThemeId);
       } else {
-        await this.applyAppearance(webContents, { backgroundChanged: true });
+        await this.applyAppearance(webContents);
       }
       return;
     }
