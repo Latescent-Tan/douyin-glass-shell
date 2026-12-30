@@ -1,99 +1,106 @@
-# douyin-glass-shell
+<div align="center">
 
-> **开源与非官方声明**：本项目为**非官方、开源 UI 美化壳子**，仅用于学习与界面样式定制。仓库内不包含任何抖音官方 Logo 或有版权争议的静态素材。本项目不拦截/修改网络 API、不去水印、不修改播放与账号逻辑、不包含任何自动化功能。
+# Douyin Glass Shell
 
-基于 Electron + TypeScript 构建的 Windows 桌面端抖音网页壳子，主打 **Windows 11 原生 Mica / Acrylic 毛玻璃材质** 与 **纯 CSS 无刷新热切换皮肤引擎**。
+**非官方的抖音 Windows 桌面端 Electron 壳子 + 可热切换纯 CSS 皮肤引擎**
 
-## 核心特性
+[![Built with Antigravity](https://img.shields.io/badge/Built%20with-Antigravity%20(agy)-6366F1?style=for-the-badge)](https://github.com/Latescent-Tan/douyin-glass-shell)
+[![Powered by Gemini](https://img.shields.io/badge/Powered%20by-Gemini-4285F4?style=for-the-badge&logo=googlegemini&logoColor=white)](https://gemini.google.com/)
+[![Co-developed with Codex](https://img.shields.io/badge/Co--developed%20with-Codex-10A37F?style=for-the-badge&logo=openai&logoColor=white)](https://openai.com/codex/)
 
-- **原生毛玻璃窗口**：无边框设计（`frame: false` + `titleBarStyle: 'hidden'` + `titleBarOverlay`），Windows 11 下默认启用 `backgroundMaterial: 'mica'`，并支持在控制面板切换 `mica` / `acrylic` / `none`。
-- **毫秒级无刷新热切换**：采用三层独立 `webContents.insertCSS` / `webContents.removeInsertedCSS` 通道（主题层 + 背景图缓存层 + 外观变量微调层）并串行调度，切换皮肤或拖动滑块不重载页面、不打断正在播放的视频。
-- **自定义本地背景图与实时外观微调**：通过主进程 `dialog.showOpenDialog` 选择 `png` / `jpg` / `jpeg` / `webp` / `gif` 图片，校验文件头魔数与体积（≤15 MB）后复制到 `app.getPath('userData')/custom-backgrounds/`，以安全 `data:` URL 注入；支持缩放模式（铺满 / 适应 / 居中）、遮罩浓度、毛玻璃模糊度（`0px`–`40px`）、卡片圆角（`0px`–`24px`）、强调色与窗口材质切换，并自动持久化到 `user-appearance.json`。
-- **纯 CSS 安全模型**：`themes/` 下仅允许 `theme.json`、`style.css` 与 `assets/` 静态资源；内置校验器强制要求 `permissions: []`，拦截 `@import` 与远程 `url(...)` 引用。
-- **防翻车一键回滚**：随时按下 `Ctrl+Shift+R` 立即清除所有注入 CSS 并恢复 `default` 基准主题。
-- **严格 Electron 安全基线**：全窗口强制 `contextIsolation: true`、`nodeIntegration: false`、`sandbox: true`、`webSecurity: true`。
+[![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011-0078D4?style=flat-square&logo=windows&logoColor=white)](https://github.com/Latescent-Tan/douyin-glass-shell)
+[![Electron](https://img.shields.io/badge/Electron-TypeScript-47848F?style=flat-square&logo=electron&logoColor=white)](https://www.electronjs.org/)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg?style=flat-square)](./LICENSE)
 
-## 目录结构
+> ⚠️ **免责声明**：本项目为非官方、开源的 UI 美化壳子，仅用于学习与界面样式定制。项目不修改抖音官方客户端二进制文件，不拦截网络 API，不包含任何去水印、自动化交互功能，亦不包含抖音官方 Logo 或受版权保护的静态资源。
 
-```text
-douyin-glass-shell/
-├── AGENTS.md                 # agy 与 Codex 共享协作与安全规范
-├── README.md
-├── LICENSE                   # MIT
-├── package.json              # dev / build / smoke 与 electron-builder 配置
-├── tsconfig.json
-├── scripts/
-│   └── copy-renderer.js      # 复制控制面板静态 HTML/CSS 至 dist/renderer/
-├── src/
-│   ├── main/
-│   │   ├── appearance-store.ts # 自定义背景图安全导入与 user-appearance.json 持久化
-│   │   ├── index.ts            # 无边框 Mica 窗口、托盘、快捷键、加载抖音网页
-│   │   ├── ipc.ts              # 皮肤、窗口与自定义外观 IPC 通道
-│   │   └── theme-manager.ts    # 三层 CSS 热切换（主题 / 背景图 / 外观微调）
-│   ├── preload/
-│   │   ├── douyin.ts           # 主窗口最小权限 contextBridge API
-│   │   └── panel.ts            # 控制面板专用 contextBridge API（含 appearance:*）
-│   ├── validator/
-│   │   └── index.ts          # theme.json 与 CSS 安全校验（零 Electron 依赖）
-│   └── renderer/
-│       ├── index.html        # 极简皮肤控制面板
-│       ├── panel.css
-│       └── panel.ts
-└── themes/
-    ├── default/              # 空白基准主题（Ctrl+Shift+R 一键还原目标）
-    └── win11-mica/           # Windows 11 暗色毛玻璃示例主题
-```
+</div>
 
-## 快速启动
+---
 
-环境要求：Node.js 20+、Windows 10 / 11（其他平台可编译与运行离线校验，但无原生 Mica/Acrylic 材质）。
+## ✨ 核心特性
+
+- **原生毛玻璃质感**：针对 Windows 11 适配原生 **Mica（云母）/ Acrylic（亚克力）** 窗口材质，支持无边框沉浸式外观与自定义材质切换。
+- **自定义照片背景**：支持上传本地图片（`png` / `jpg` / `jpeg` / `webp` / `gif`）作为桌面端背景，自动持久化保存至本地应用数据目录，支持铺满（`cover`）/ 适应（`contain`）/ 居中（`center`）缩放模式。
+- **毫秒级实时微调**：基于 Electron `insertCSS` / `removeInsertedCSS` 实现无刷新热更新，拖动滑块即可实时调节**背景不透明度、毛玻璃模糊度（Blur）、卡片圆角与主题强调色**，不重载页面、不打断正在播放的视频。
+- **纯 CSS 皮肤引擎（CSS-Only）**：皮肤与核心代码完全解耦，存放于 `themes/` 目录下，仅允许声明式 JSON 与纯 CSS，**严禁执行任意第三方 JavaScript**，安全可控。
+- **一键防翻车还原**：随时按下 `Ctrl + Shift + R` 即可移除所有注入样式并切回 `default` 默认主题。
+
+---
+
+## ⌨️ 快捷键
+
+| 快捷键 | 功能说明 |
+| :--- | :--- |
+| `Ctrl + Shift + T` | 打开 / 隐藏皮肤与自定义外观控制面板（也可点击系统托盘图标） |
+| `Ctrl + Shift + R` | 一键移除所有注入 CSS 并恢复 `default` 默认主题（不重载网页） |
+
+---
+
+## 🚀 快速开始
+
+### 环境要求
+
+- Windows 10 / 11（推荐 Windows 11 以获得原生 Mica / Acrylic 效果）
+- Node.js 18+
+
+### 本地开发与运行
 
 ```bash
-# 1. 安装依赖
+git clone https://github.com/Latescent-Tan/douyin-glass-shell.git
+cd douyin-glass-shell
 npm install
-
-# 2. 类型检查与构建
-npm run typecheck
-npm run build
-
-# 3. 离线冒烟测试（验证 insertCSS / removeInsertedCSS）
-npm run smoke
-
-# 4. 启动应用（加载 https://www.douyin.com）
 npm run dev
 ```
 
-Windows 打包命令（预留 `electron-builder` 配置）：
+### 构建打包
 
 ```bash
-npm run pack:win   # 生成未压缩目录 release/win-unpacked
-npm run dist:win   # 生成 NSIS 安装包与 portable 可执行文件
+npm run build
 ```
 
-## 快捷键说明
+---
 
-| 快捷键 | 功能 |
-| :--- | :--- |
-| `Ctrl+Shift+R` | 一键恢复 `default` 主题并移除所有注入 CSS（不刷新页面） |
-| `Ctrl+Shift+T` | 打开 / 隐藏皮肤控制面板（也可通过系统托盘菜单操作） |
+## 📁 项目结构
 
-## 皮肤贡献指南
+```text
+douyin-glass-shell/
+├── AGENTS.md                 # Antigravity (agy) 与 Codex 共同遵守的协作与安全规范
+├── README.md                 # 项目说明文档
+├── LICENSE                   # MIT 开源协议
+├── package.json              # 依赖、脚本与 electron-builder 配置
+├── src/
+│   ├── main/                 # Electron 主进程（窗口、材质、IPC、皮肤管理器）
+│   ├── preload/              # 最小权限安全预加载脚本
+│   ├── validator/            # theme.json 与 CSS 安全校验器
+│   └── renderer/             # 皮肤选择与自定义外观控制面板
+└── themes/
+    ├── default/              # 默认无修改主题（用于一键还原）
+    └── win11-mica/           # 官方示例皮肤（Windows 11 暗色毛玻璃）
+```
 
-在 `themes/` 下新建以小写字母/数字/`-`/`_` 命名的目录（与 `theme.json` 中的 `id` 一致），包含：
+---
 
-1. `theme.json`
-2. `style.css`
-3. `assets/`（可选，仅限静态图片）
+## 🎨 皮肤开发与贡献指南
 
-示例 `theme.json`：
+欢迎向 `themes/` 目录提交 Pull Request 分享你的皮肤！每套皮肤只需包含以下文件：
+
+```text
+themes/your-theme-id/
+├── theme.json       # 皮肤元数据与 CSS 变量定义
+├── style.css        # 纯 CSS 样式覆盖（变量统一使用 --dy-skin- 前缀）
+└── assets/          # 可选：本地背景图或图标（请确保无版权风险）
+```
+
+### `theme.json` 规范示例
 
 ```json
 {
-  "id": "my-glass-theme",
-  "name": "我的毛玻璃主题",
+  "id": "win11-mica",
+  "name": "Windows 11 毛玻璃",
   "version": "1.0.0",
   "author": "your-name",
-  "description": "纯 CSS 自定义样式示例。",
+  "description": "半透明毛玻璃背景与柔和圆角样式，纯 CSS 实现。",
   "entryCss": "style.css",
   "variables": {
     "--dy-skin-bg-opacity": "0.65",
@@ -105,18 +112,20 @@ npm run dist:win   # 生成 NSIS 安装包与 portable 可执行文件
 }
 ```
 
-### 编写约束
+### 皮肤安全与兼容规范
 
-- `permissions` 必须为 `[]`。
-- 所有自定义 CSS 变量统一以 `--dy-skin-` 为前缀。
-- 优先使用语义化 HTML / ARIA 选择器（`html`、`body`、`header`、`nav`、`aside`、`main`、`[role="dialog"]`、`video` 等），避免构建 Hash 类名。
-- 禁止使用 `@import`、远程 `url(http...)`、`expression()`、`<script>` 等不安全规则。
-- 请勿提交任何官方 Logo 或有版权争议的素材。
+1. `permissions` 必须为空数组 `[]`，禁止任何形式的 JavaScript 执行。
+2. 禁止在 `style.css` 中使用远程 `@import` 或外部 `url(http...)` 资源链接，仅允许引用当前皮肤 `assets/` 下的本地静态资源。
+3. 优先使用语义化选择器（如 `[data-e2e="..."]` 与结构选择器），避免依赖易随前端更新失效的构建 Hash 类名。
 
-## 协作开发约定
+---
 
-协作分工与安全边界详见 [AGENTS.md](./AGENTS.md)。
+## 🤝 协作开发
 
-## License
+本项目采用 **Antigravity (`agy`) + Gemini + Codex** 协同开发。所有人类贡献者与 AI 编程助手在提交代码或 PR 前，请先阅读并严格遵守根目录下的 [`AGENTS.md`](./AGENTS.md)。
 
-[MIT](./LICENSE)
+---
+
+## 📄 License
+
+本项目基于 [MIT License](./LICENSE) 开源 © [Latescent-Tan](https://github.com/Latescent-Tan)
