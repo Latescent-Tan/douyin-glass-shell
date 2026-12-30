@@ -1,41 +1,32 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import type {
+  BackgroundFit,
+  BackgroundSizeMode,
+  UserAppearanceConfig,
+  UserAppearancePatch,
+  UserAppearanceSnapshot,
+  WindowMaterial,
+} from '../shared/types';
 import { THEME_ID_PATTERN } from '../validator';
 
-export type BackgroundSizeMode = 'cover' | 'contain' | 'center';
-export type WindowMaterial = 'mica' | 'acrylic' | 'none';
+export type {
+  BackgroundFit,
+  BackgroundSizeMode,
+  UserAppearanceConfig,
+  UserAppearancePatch,
+  UserAppearanceSnapshot,
+  WindowMaterial,
+};
 
-export interface UserAppearance {
-  activeThemeId: string;
-  backgroundImagePath: string | null;
+/** Stored appearance shape persisted in `user-appearance.json`. */
+export interface UserAppearance extends UserAppearanceConfig {
   backgroundImageName: string | null;
-  backgroundSize: BackgroundSizeMode;
-  bgOpacity: number;
-  blurPx: number;
-  radiusPx: number;
-  accentColor: string;
-  windowMaterial: WindowMaterial;
   appearanceEnabled: boolean;
 }
 
-export type UserAppearancePatch = Partial<
-  Pick<
-    UserAppearance,
-    | 'activeThemeId'
-    | 'backgroundSize'
-    | 'bgOpacity'
-    | 'blurPx'
-    | 'radiusPx'
-    | 'accentColor'
-    | 'windowMaterial'
-    | 'appearanceEnabled'
-  >
->;
-
-export interface AppearanceSnapshot extends UserAppearance {
-  hasBackgroundImage: boolean;
-  backgroundPreviewDataUrl: string | null;
-}
+/** Legacy alias for `UserAppearanceSnapshot`. */
+export type AppearanceSnapshot = UserAppearanceSnapshot;
 
 export type ImportImageResult =
   | { ok: true; appearance: UserAppearance }
@@ -46,18 +37,18 @@ export const ALLOWED_IMAGE_EXTENSIONS = ['.png', '.jpg', '.jpeg', '.webp', '.gif
 
 export const DEFAULT_USER_APPEARANCE: Readonly<UserAppearance> = Object.freeze({
   activeThemeId: 'win11-mica',
-  backgroundImagePath: null,
-  backgroundImageName: null,
-  backgroundSize: 'cover',
-  bgOpacity: 0.65,
+  material: 'mica',
+  customBackgroundPath: null,
+  backgroundFit: 'cover',
+  backgroundOpacity: 0.65,
   blurPx: 16,
-  radiusPx: 12,
+  borderRadiusPx: 12,
   accentColor: '#fe2c55',
-  windowMaterial: 'mica',
+  backgroundImageName: null,
   appearanceEnabled: true,
 });
 
-const ALLOWED_SIZE_MODES = new Set<BackgroundSizeMode>(['cover', 'contain', 'center']);
+const ALLOWED_FIT_MODES = new Set<BackgroundFit>(['cover', 'contain', 'center']);
 const ALLOWED_MATERIALS = new Set<WindowMaterial>(['mica', 'acrylic', 'none']);
 const HEX_COLOR_PATTERN = /^#[0-9a-fA-F]{6}$/;
 
@@ -124,6 +115,16 @@ function isInsideDir(targetPath: string, rootDir: string): boolean {
   return relative.length > 0 && !relative.startsWith('..') && !path.isAbsolute(relative);
 }
 
+function isSafeFilename(fileName: string): boolean {
+  if (!fileName || fileName === '.' || fileName === '..') {
+    return false;
+  }
+  if (fileName.includes('/') || fileName.includes('\\') || fileName.includes(':') || fileName.includes('..')) {
+    return false;
+  }
+  return path.basename(fileName) === fileName;
+}
+
 export class AppearanceStore {
   private readonly userDataDir: string;
   private readonly backgroundsDir: string;
@@ -131,6 +132,7 @@ export class AppearanceStore {
   private state: UserAppearance;
   private cachedDataUrlPath: string | null = null;
   private cachedDataUrl: string | null = null;
+  private importSeq = 0;
 
   constructor(userDataDir: string) {
     this.userDataDir = path.resolve(userDataDir);
@@ -147,6 +149,21 @@ export class AppearanceStore {
     return this.backgroundsDir;
   }
 
+  private resolveBackgroundFilePath(fileName: string | null): string | null {
+    if (!fileName || !isSafeFilename(fileName)) {
+      return null;
+    }
+    const ext = path.extname(fileName).toLowerCase();
+    if (!EXT_TO_MIME[ext]) {
+      return null;
+    }
+    const resolved = path.resolve(this.backgroundsDir, fileName);
+    if (!isInsideDir(resolved, this.backgroundsDir)) {
+      return null;
+    }
+    return resolved;
+  }
+
   private sanitizeAppearance(raw: unknown): UserAppearance {
     const obj =
       typeof raw === 'object' && raw !== null && !Array.isArray(raw)
@@ -158,52 +175,67 @@ export class AppearanceStore {
         ? obj.activeThemeId.trim()
         : DEFAULT_USER_APPEARANCE.activeThemeId;
 
-    const backgroundSize =
-      typeof obj.backgroundSize === 'string' &&
-      ALLOWED_SIZE_MODES.has(obj.backgroundSize as BackgroundSizeMode)
-        ? (obj.backgroundSize as BackgroundSizeMode)
-        : DEFAULT_USER_APPEARANCE.backgroundSize;
+    const rawMaterial = obj.material ?? obj.windowMaterial;
+    const material =
+      typeof rawMaterial === 'string' && ALLOWED_MATERIALS.has(rawMaterial as WindowMaterial)
+        ? (rawMaterial as WindowMaterial)
+        : DEFAULT_USER_APPEARANCE.material;
 
-    const windowMaterial =
-      typeof obj.windowMaterial === 'string' &&
-      ALLOWED_MATERIALS.has(obj.windowMaterial as WindowMaterial)
-        ? (obj.windowMaterial as WindowMaterial)
-        : DEFAULT_USER_APPEARANCE.windowMaterial;
+    const rawFit = obj.backgroundFit ?? obj.backgroundSize;
+    const backgroundFit =
+      typeof rawFit === 'string' && ALLOWED_FIT_MODES.has(rawFit as BackgroundFit)
+        ? (rawFit as BackgroundFit)
+        : DEFAULT_USER_APPEARANCE.backgroundFit;
+
+    const rawOpacity = obj.backgroundOpacity ?? obj.bgOpacity;
+    const rawRadius = obj.borderRadiusPx ?? obj.radiusPx;
 
     const accentColor =
       typeof obj.accentColor === 'string' && HEX_COLOR_PATTERN.test(obj.accentColor.trim())
         ? obj.accentColor.trim().toLowerCase()
         : DEFAULT_USER_APPEARANCE.accentColor;
 
-    let backgroundImagePath: string | null = null;
+    let customBackgroundPath: string | null = null;
     let backgroundImageName: string | null = null;
 
-    if (typeof obj.backgroundImagePath === 'string' && obj.backgroundImagePath.trim().length > 0) {
-      const candidate = path.resolve(obj.backgroundImagePath.trim());
-      const ext = path.extname(candidate).toLowerCase();
-      if (
-        isInsideDir(candidate, this.backgroundsDir) &&
-        EXT_TO_MIME[ext] &&
-        fs.existsSync(candidate)
-      ) {
-        backgroundImagePath = candidate;
-        backgroundImageName =
-          typeof obj.backgroundImageName === 'string' && obj.backgroundImageName.trim().length > 0
-            ? path.basename(obj.backgroundImageName.trim()).slice(0, 120)
-            : path.basename(candidate);
+    if (typeof obj.customBackgroundPath === 'string' && obj.customBackgroundPath.trim().length > 0) {
+      const candidateName = obj.customBackgroundPath.trim();
+      const resolved = this.resolveBackgroundFilePath(candidateName);
+      if (resolved && fs.existsSync(resolved)) {
+        customBackgroundPath = candidateName;
       }
+    } else if (typeof obj.backgroundImagePath === 'string' && obj.backgroundImagePath.trim().length > 0) {
+      // Graceful migration from legacy full-path schema.
+      const legacyPath = path.resolve(obj.backgroundImagePath.trim());
+      const legacyName = path.basename(legacyPath);
+      const ext = path.extname(legacyName).toLowerCase();
+      if (
+        isInsideDir(legacyPath, this.backgroundsDir) &&
+        isSafeFilename(legacyName) &&
+        EXT_TO_MIME[ext] &&
+        fs.existsSync(legacyPath)
+      ) {
+        customBackgroundPath = legacyName;
+      }
+    }
+
+    if (customBackgroundPath) {
+      backgroundImageName =
+        typeof obj.backgroundImageName === 'string' && obj.backgroundImageName.trim().length > 0
+          ? path.basename(obj.backgroundImageName.trim()).slice(0, 120)
+          : customBackgroundPath;
     }
 
     return {
       activeThemeId,
-      backgroundImagePath,
-      backgroundImageName,
-      backgroundSize,
-      bgOpacity: clampNumber(obj.bgOpacity, 0.05, 0.98, DEFAULT_USER_APPEARANCE.bgOpacity, 2),
+      material,
+      customBackgroundPath,
+      backgroundFit,
+      backgroundOpacity: clampNumber(rawOpacity, 0, 1, DEFAULT_USER_APPEARANCE.backgroundOpacity, 2),
       blurPx: clampNumber(obj.blurPx, 0, 40, DEFAULT_USER_APPEARANCE.blurPx, 0),
-      radiusPx: clampNumber(obj.radiusPx, 0, 24, DEFAULT_USER_APPEARANCE.radiusPx, 0),
+      borderRadiusPx: clampNumber(rawRadius, 0, 24, DEFAULT_USER_APPEARANCE.borderRadiusPx, 0),
       accentColor,
-      windowMaterial,
+      backgroundImageName,
       appearanceEnabled:
         typeof obj.appearanceEnabled === 'boolean'
           ? obj.appearanceEnabled
@@ -225,10 +257,27 @@ export class AppearanceStore {
   }
 
   private saveToDisk(): void {
-    fs.mkdirSync(this.userDataDir, { recursive: true });
-    const tmpPath = `${this.configFilePath}.tmp`;
-    fs.writeFileSync(tmpPath, JSON.stringify(this.state, null, 2), 'utf8');
-    fs.renameSync(tmpPath, this.configFilePath);
+    const serialized = JSON.stringify(this.state, null, 2);
+    try {
+      fs.mkdirSync(this.userDataDir, { recursive: true });
+      const tmpPath = `${this.configFilePath}.tmp`;
+      fs.writeFileSync(tmpPath, serialized, 'utf8');
+      try {
+        fs.renameSync(tmpPath, this.configFilePath);
+      } catch {
+        // Fallback for transient Windows file-lock errors during atomic rename.
+        fs.writeFileSync(this.configFilePath, serialized, 'utf8');
+        try {
+          if (fs.existsSync(tmpPath)) {
+            fs.unlinkSync(tmpPath);
+          }
+        } catch {
+          // Best-effort cleanup of temp file.
+        }
+      }
+    } catch {
+      // Never crash the app on transient disk write failures.
+    }
   }
 
   private invalidateCache(): void {
@@ -236,17 +285,30 @@ export class AppearanceStore {
     this.cachedDataUrl = null;
   }
 
-  private removeManagedFile(filePath: string | null): void {
-    if (!filePath) {
+  /** Removes every file in `custom-backgrounds/` except the active background filename. */
+  public cleanupUnusedBackgrounds(): void {
+    if (!fs.existsSync(this.backgroundsDir)) {
       return;
     }
-    const resolved = path.resolve(filePath);
-    if (!isInsideDir(resolved, this.backgroundsDir)) {
-      return;
-    }
+    const activeName = this.state.customBackgroundPath;
     try {
-      if (fs.existsSync(resolved)) {
-        fs.unlinkSync(resolved);
+      const entries = fs.readdirSync(this.backgroundsDir, { withFileTypes: true });
+      for (const entry of entries) {
+        if (!entry.isFile()) {
+          continue;
+        }
+        if (activeName && entry.name === activeName) {
+          continue;
+        }
+        const candidate = path.resolve(this.backgroundsDir, entry.name);
+        if (!isInsideDir(candidate, this.backgroundsDir)) {
+          continue;
+        }
+        try {
+          fs.unlinkSync(candidate);
+        } catch {
+          // Best-effort cleanup.
+        }
       }
     } catch {
       // Best-effort cleanup.
@@ -258,9 +320,16 @@ export class AppearanceStore {
   }
 
   public getBackgroundDataUrl(): string | null {
-    const filePath = this.state.backgroundImagePath;
+    const filePath = this.resolveBackgroundFilePath(this.state.customBackgroundPath);
     if (!filePath) {
-      this.invalidateCache();
+      if (this.state.customBackgroundPath !== null) {
+        this.state.customBackgroundPath = null;
+        this.state.backgroundImageName = null;
+        this.invalidateCache();
+        this.saveToDisk();
+      } else {
+        this.invalidateCache();
+      }
       return null;
     }
 
@@ -268,8 +337,8 @@ export class AppearanceStore {
       return this.cachedDataUrl;
     }
 
-    if (!isInsideDir(filePath, this.backgroundsDir) || !fs.existsSync(filePath)) {
-      this.state.backgroundImagePath = null;
+    if (!fs.existsSync(filePath)) {
+      this.state.customBackgroundPath = null;
       this.state.backgroundImageName = null;
       this.invalidateCache();
       this.saveToDisk();
@@ -278,7 +347,7 @@ export class AppearanceStore {
 
     try {
       const stat = fs.statSync(filePath);
-      if (stat.size <= 0 || stat.size > MAX_CUSTOM_BG_BYTES) {
+      if (!stat.isFile() || stat.size <= 0 || stat.size > MAX_CUSTOM_BG_BYTES) {
         return null;
       }
       const buffer = fs.readFileSync(filePath);
@@ -295,12 +364,28 @@ export class AppearanceStore {
     }
   }
 
-  public getSnapshot(): AppearanceSnapshot {
+  public getSnapshot(): UserAppearanceSnapshot {
     const dataUrl = this.getBackgroundDataUrl();
+    const resolvedFullPath = this.resolveBackgroundFilePath(this.state.customBackgroundPath);
     return {
-      ...this.state,
+      activeThemeId: this.state.activeThemeId,
+      material: this.state.material,
+      customBackgroundPath: this.state.customBackgroundPath,
+      backgroundFit: this.state.backgroundFit,
+      backgroundOpacity: this.state.backgroundOpacity,
+      blurPx: this.state.blurPx,
+      borderRadiusPx: this.state.borderRadiusPx,
+      accentColor: this.state.accentColor,
+      backgroundImageName: this.state.backgroundImageName,
+      appearanceEnabled: this.state.appearanceEnabled,
       hasBackgroundImage: dataUrl !== null,
       backgroundPreviewDataUrl: dataUrl,
+      // Legacy compatibility aliases for unmodified renderer callers.
+      windowMaterial: this.state.material,
+      backgroundImagePath: dataUrl !== null ? resolvedFullPath : null,
+      backgroundSize: this.state.backgroundFit,
+      bgOpacity: this.state.backgroundOpacity,
+      radiusPx: this.state.borderRadiusPx,
     };
   }
 
@@ -310,23 +395,27 @@ export class AppearanceStore {
     if (patch.activeThemeId !== undefined) {
       merged.activeThemeId = patch.activeThemeId;
     }
-    if (patch.backgroundSize !== undefined) {
-      merged.backgroundSize = patch.backgroundSize;
+    const nextMaterial = patch.material ?? patch.windowMaterial;
+    if (nextMaterial !== undefined) {
+      merged.material = nextMaterial;
     }
-    if (patch.bgOpacity !== undefined) {
-      merged.bgOpacity = patch.bgOpacity;
+    const nextFit = patch.backgroundFit ?? patch.backgroundSize;
+    if (nextFit !== undefined) {
+      merged.backgroundFit = nextFit;
+    }
+    const nextOpacity = patch.backgroundOpacity ?? patch.bgOpacity;
+    if (nextOpacity !== undefined) {
+      merged.backgroundOpacity = nextOpacity;
     }
     if (patch.blurPx !== undefined) {
       merged.blurPx = patch.blurPx;
     }
-    if (patch.radiusPx !== undefined) {
-      merged.radiusPx = patch.radiusPx;
+    const nextRadius = patch.borderRadiusPx ?? patch.radiusPx;
+    if (nextRadius !== undefined) {
+      merged.borderRadiusPx = nextRadius;
     }
     if (patch.accentColor !== undefined) {
       merged.accentColor = patch.accentColor;
-    }
-    if (patch.windowMaterial !== undefined) {
-      merged.windowMaterial = patch.windowMaterial;
     }
     if (patch.appearanceEnabled !== undefined) {
       merged.appearanceEnabled = patch.appearanceEnabled;
@@ -364,7 +453,7 @@ export class AppearanceStore {
     }
 
     if (stat.size > MAX_CUSTOM_BG_BYTES) {
-      return { ok: false, error: '图片体积不能超过 15 MB。' };
+      return { ok: false, error: '图片体积不能超过 15 MB，请选择更小的图片。' };
     }
 
     let buffer: Buffer;
@@ -379,17 +468,31 @@ export class AppearanceStore {
       return { ok: false, error: '图片文件头校验失败，请确认文件为真实图片。' };
     }
 
-    fs.mkdirSync(this.backgroundsDir, { recursive: true });
-    const previousPath = this.state.backgroundImagePath;
-    const normalizedExt = detectedMime === 'image/jpeg' ? '.jpg' : ext;
-    const targetName = `bg-${Date.now()}${normalizedExt}`;
-    const targetPath = path.join(this.backgroundsDir, targetName);
+    try {
+      fs.mkdirSync(this.backgroundsDir, { recursive: true });
+    } catch {
+      return { ok: false, error: '无法创建自定义背景目录。' };
+    }
 
-    fs.writeFileSync(targetPath, buffer);
+    const normalizedExt = detectedMime === 'image/jpeg' ? '.jpg' : ext;
+    const timestamp = Date.now();
+    let targetName = `bg-${timestamp}${normalizedExt}`;
+    let targetPath = path.join(this.backgroundsDir, targetName);
+    while (fs.existsSync(targetPath)) {
+      this.importSeq += 1;
+      targetName = `bg-${timestamp}-${this.importSeq}${normalizedExt}`;
+      targetPath = path.join(this.backgroundsDir, targetName);
+    }
+
+    try {
+      fs.writeFileSync(targetPath, buffer);
+    } catch {
+      return { ok: false, error: '保存背景图片失败，请检查磁盘空间或权限。' };
+    }
 
     this.state = {
       ...this.state,
-      backgroundImagePath: targetPath,
+      customBackgroundPath: targetName,
       backgroundImageName: path.basename(resolvedSource).slice(0, 120),
       appearanceEnabled: true,
     };
@@ -398,39 +501,34 @@ export class AppearanceStore {
     this.cachedDataUrl = `data:${detectedMime};base64,${buffer.toString('base64')}`;
 
     this.saveToDisk();
-
-    if (previousPath && path.resolve(previousPath) !== path.resolve(targetPath)) {
-      this.removeManagedFile(previousPath);
-    }
+    this.cleanupUnusedBackgrounds();
 
     return { ok: true, appearance: this.getAppearance() };
   }
 
   public clearBackgroundImage(): UserAppearance {
-    const previousPath = this.state.backgroundImagePath;
     this.state = {
       ...this.state,
-      backgroundImagePath: null,
+      customBackgroundPath: null,
       backgroundImageName: null,
     };
     this.invalidateCache();
     this.saveToDisk();
-    this.removeManagedFile(previousPath);
+    this.cleanupUnusedBackgrounds();
     return this.getAppearance();
   }
 
   public resetAppearance(): UserAppearance {
-    const previousPath = this.state.backgroundImagePath;
     this.state = {
       ...DEFAULT_USER_APPEARANCE,
       activeThemeId: this.state.activeThemeId,
-      backgroundImagePath: null,
+      customBackgroundPath: null,
       backgroundImageName: null,
       appearanceEnabled: true,
     };
     this.invalidateCache();
     this.saveToDisk();
-    this.removeManagedFile(previousPath);
+    this.cleanupUnusedBackgrounds();
     return this.getAppearance();
   }
 
