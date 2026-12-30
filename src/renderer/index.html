@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data:;"
+    />
+    <title>皮肤控制面板</title>
+    <link rel="stylesheet" href="./panel.css" />
+  </head>
+  <body>
+    <header class="titlebar">
+      <div class="titlebar-title">
+        <span class="dot"></span>
+        <span>douyin-glass-shell</span>
+      </div>
+      <div class="window-actions">
+        <button id="btn-min" class="icon-btn" title="最小化主窗口">—</button>
+        <button id="btn-max" class="icon-btn" title="最大化/还原主窗口">□</button>
+        <button id="btn-hide-panel" class="icon-btn close" title="隐藏面板">×</button>
+      </div>
+    </header>
+
+    <main class="content">
+      <section class="section">
+        <div class="section-header">
+          <h2>纯 CSS 皮肤</h2>
+          <span class="hint">无刷新热切换</span>
+        </div>
+        <div id="theme-list" class="theme-list"></div>
+      </section>
+
+      <section class="section">
+        <div class="section-header">
+          <h2>Windows 材质</h2>
+          <span class="hint">Win11 原生</span>
+        </div>
+        <div class="material-row">
+          <button class="mat-btn" data-material="mica">Mica</button>
+          <button class="mat-btn" data-material="acrylic">Acrylic</button>
+          <button class="mat-btn" data-material="none">关闭</button>
+        </div>
+      </section>
+    </main>
+
+    <footer class="footer">
+      <button id="btn-reset" class="reset-btn">一键还原默认 (Ctrl+Shift+R)</button>
+      <div id="status-text" class="status-text">就绪</div>
+    </footer>
+
+    <script src="./panel.js"></script>
+  </body>
+</html>

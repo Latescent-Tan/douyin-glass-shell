@@ -1,0 +1,10 @@
+{
+  "id": "default",
+  "name": "默认主题",
+  "version": "1.0.0",
+  "author": "official",
+  "description": "空白基准主题，无任何样式覆盖，用于 Ctrl+Shift+R 一键还原。",
+  "entryCss": "style.css",
+  "variables": {},
+  "permissions": []
+}

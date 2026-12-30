@@ -1,0 +1,398 @@
+import path from 'node:path';
+import {
+  app,
+  BrowserWindow,
+  type BrowserWindowConstructorOptions,
+  globalShortcut,
+  type Input,
+  Menu,
+  nativeImage,
+  shell,
+  Tray,
+} from 'electron';
+import { registerIpcHandlers } from './ipc';
+import { ThemeManager } from './theme-manager';
+
+const DOUYIN_URL = 'https://www.douyin.com';
+const STARTUP_THEME_ID = 'win11-mica';
+const FALLBACK_THEME_ID = 'default';
+const RESET_ACCELERATOR = 'CommandOrControl+Shift+R';
+const IS_SMOKE_TEST = process.argv.includes('--smoke-test');
+
+const themesRootDir = app.isPackaged
+  ? path.join(process.resourcesPath, 'themes')
+  : path.resolve(app.getAppPath(), 'themes');
+
+const themeManager = new ThemeManager(themesRootDir);
+
+let mainWindow: BrowserWindow | null = null;
+let panelWindow: BrowserWindow | null = null;
+let tray: Tray | null = null;
+let cleanupIpc: (() => void) | null = null;
+let hasAppliedInitialTheme = false;
+let isResetShortcutRegistered = false;
+
+/**
+ * Generates an original 16x16 translucent glass-square icon in memory
+ * so the repo ships zero external copyrighted brand assets.
+ */
+function createGlassTrayIcon(): Electron.NativeImage {
+  const size = 16;
+  const buf = Buffer.alloc(size * size * 4);
+
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const idx = (y * size + x) * 4;
+      const inOuter = x >= 2 && x <= 13 && y >= 2 && y <= 13;
+      const isBorder = inOuter && (x === 2 || x === 13 || y === 2 || y === 13);
+      const isHighlight = x >= 4 && x <= 11 && y >= 4 && y <= 6;
+
+      if (isBorder) {
+        // BGRA on Windows: soft accent border
+        buf[idx] = 0x55; // B
+        buf[idx + 1] = 0x2c; // G
+        buf[idx + 2] = 0xfe; // R
+        buf[idx + 3] = 0xff; // A
+      } else if (isHighlight) {
+        buf[idx] = 0xff;
+        buf[idx + 1] = 0xff;
+        buf[idx + 2] = 0xff;
+        buf[idx + 3] = 0xcc;
+      } else if (inOuter) {
+        buf[idx] = 0x45;
+        buf[idx + 1] = 0x35;
+        buf[idx + 2] = 0x30;
+        buf[idx + 3] = 0xb8;
+      }
+    }
+  }
+
+  return nativeImage.createFromBuffer(buf, { width: size, height: size });
+}
+
+function getStrictWebPreferences(): Electron.WebPreferences {
+  return {
+    preload: path.join(__dirname, '../preload/douyin.js'),
+    contextIsolation: true,
+    nodeIntegration: false,
+    sandbox: true,
+    webSecurity: true,
+    allowRunningInsecureContent: false,
+  };
+}
+
+function isAllowedDouyinUrl(urlString: string): boolean {
+  try {
+    const parsed = new URL(urlString);
+    if (parsed.protocol !== 'https:') {
+      return false;
+    }
+    return parsed.hostname === 'douyin.com' || parsed.hostname.endsWith('.douyin.com');
+  } catch {
+    return false;
+  }
+}
+
+function attachShortcuts(target: BrowserWindow): void {
+  target.webContents.on('before-input-event', (event, input: Input) => {
+    if (input.type !== 'keyDown') {
+      return;
+    }
+
+    const key = input.key.toLowerCase();
+    const hasPrimaryModifier = input.control || input.meta;
+
+    if (hasPrimaryModifier && input.shift && key === 'r') {
+      event.preventDefault();
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        void themeManager.resetTheme(mainWindow.webContents);
+      }
+      return;
+    }
+
+    if (hasPrimaryModifier && input.shift && key === 't') {
+      event.preventDefault();
+      togglePanelWindow();
+    }
+  });
+}
+
+function registerFocusedResetShortcut(): void {
+  if (isResetShortcutRegistered) {
+    return;
+  }
+  const ok = globalShortcut.register(RESET_ACCELERATOR, () => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      void themeManager.resetTheme(mainWindow.webContents);
+    }
+  });
+  isResetShortcutRegistered = ok;
+}
+
+function unregisterFocusedResetShortcut(): void {
+  if (!isResetShortcutRegistered) {
+    return;
+  }
+  globalShortcut.unregister(RESET_ACCELERATOR);
+  isResetShortcutRegistered = false;
+}
+
+function refreshTrayMenu(): void {
+  if (!tray) {
+    return;
+  }
+
+  const themes = themeManager.listThemes();
+  const activeId = themeManager.getCurrentThemeId();
+
+  const themeItems: Electron.MenuItemConstructorOptions[] = themes.map((theme) => ({
+    label: theme.isValid ? theme.name : `${theme.name} (校验失败)`,
+    type: 'radio',
+    checked: theme.id === activeId,
+    enabled: theme.isValid,
+    click: () => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        void themeManager.applyTheme(mainWindow.webContents, theme.id);
+      }
+    },
+  }));
+
+  const contextMenu = Menu.buildFromTemplate([
+    { label: 'douyin-glass-shell', enabled: false },
+    { type: 'separator' },
+    ...(themeItems.length > 0 ? themeItems : [{ label: '未发现可用皮肤', enabled: false }]),
+    { type: 'separator' },
+    {
+      label: '打开/隐藏皮肤面板 (Ctrl+Shift+T)',
+      click: () => togglePanelWindow(),
+    },
+    {
+      label: '一键还原默认 (Ctrl+Shift+R)',
+      click: () => {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          void themeManager.resetTheme(mainWindow.webContents);
+        }
+      },
+    },
+    { type: 'separator' },
+    {
+      label: '退出',
+      click: () => app.quit(),
+    },
+  ]);
+
+  tray.setContextMenu(contextMenu);
+}
+
+function createTray(): void {
+  if (tray || IS_SMOKE_TEST) {
+    return;
+  }
+
+  tray = new Tray(createGlassTrayIcon());
+  tray.setToolTip('douyin-glass-shell');
+  tray.on('click', () => {
+    togglePanelWindow();
+  });
+  refreshTrayMenu();
+}
+
+function togglePanelWindow(): void {
+  if (panelWindow && !panelWindow.isDestroyed()) {
+    if (panelWindow.isVisible()) {
+      panelWindow.hide();
+    } else {
+      panelWindow.show();
+      panelWindow.focus();
+    }
+    return;
+  }
+
+  const panelOptions: BrowserWindowConstructorOptions = {
+    width: 360,
+    height: 490,
+    resizable: false,
+    frame: false,
+    titleBarStyle: 'hidden',
+    backgroundColor: '#00000000',
+    transparent: false,
+    alwaysOnTop: false,
+    parent: mainWindow ?? undefined,
+    webPreferences: getStrictWebPreferences(),
+  };
+
+  if (process.platform === 'win32') {
+    panelOptions.backgroundMaterial = 'mica';
+  }
+
+  panelWindow = new BrowserWindow(panelOptions);
+  attachShortcuts(panelWindow);
+  panelWindow.on('closed', () => {
+    panelWindow = null;
+  });
+
+  void panelWindow.loadFile(path.join(__dirname, '../renderer/index.html'));
+}
+
+function createMainWindow(): BrowserWindow {
+  const windowOptions: BrowserWindowConstructorOptions = {
+    width: 1280,
+    height: 820,
+    minWidth: 960,
+    minHeight: 640,
+    frame: false,
+    titleBarStyle: 'hidden',
+    titleBarOverlay: {
+      color: '#00000000',
+      symbolColor: '#e5e7eb',
+      height: 34,
+    },
+    backgroundColor: '#00000000',
+    // IMPORTANT: Keep transparent: false when using Windows 11 backgroundMaterial: 'mica'.
+    transparent: false,
+    show: !IS_SMOKE_TEST,
+    webPreferences: getStrictWebPreferences(),
+  };
+
+  if (process.platform === 'win32') {
+    windowOptions.backgroundMaterial = 'mica';
+  }
+
+  const win = new BrowserWindow(windowOptions);
+  attachShortcuts(win);
+
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (isAllowedDouyinUrl(url)) {
+      void win.loadURL(url);
+      return { action: 'deny' };
+    }
+    try {
+      const parsed = new URL(url);
+      if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+        void shell.openExternal(url);
+      }
+    } catch {
+      // Ignore malformed URLs.
+    }
+    return { action: 'deny' };
+  });
+
+  win.on('closed', () => {
+    mainWindow = null;
+  });
+
+  if (!IS_SMOKE_TEST) {
+    win.webContents.on('dom-ready', () => {
+      if (!hasAppliedInitialTheme) {
+        hasAppliedInitialTheme = true;
+        const themes = themeManager.listThemes();
+        const canUseStartup = themes.some((t) => t.id === STARTUP_THEME_ID && t.isValid);
+        const initialId = canUseStartup ? STARTUP_THEME_ID : FALLBACK_THEME_ID;
+        void themeManager.applyTheme(win.webContents, initialId);
+        return;
+      }
+      void themeManager.reapplyCurrentTheme(win.webContents);
+    });
+  }
+
+  return win;
+}
+
+async function runSmokeTest(win: BrowserWindow): Promise<void> {
+  const html = '<html><head><title>Smoke</title></head><body><main>Smoke Test</main></body></html>';
+  await win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
+
+  const themes = themeManager.listThemes();
+  if (!themes.some((t) => t.id === 'default' && t.isValid)) {
+    throw new Error('Missing valid "default" theme.');
+  }
+  if (!themes.some((t) => t.id === 'win11-mica' && t.isValid)) {
+    throw new Error('Missing valid "win11-mica" theme.');
+  }
+
+  const applyResult = await themeManager.applyTheme(win.webContents, 'win11-mica');
+  if (!applyResult.ok || themeManager.getCurrentCssKey() === null) {
+    throw new Error(`Failed to apply win11-mica theme: ${applyResult.error ?? 'cssKey is null'}`);
+  }
+
+  const resetResult = await themeManager.resetTheme(win.webContents);
+  if (
+    !resetResult.ok ||
+    themeManager.getCurrentCssKey() !== null ||
+    themeManager.getCurrentThemeId() !== 'default'
+  ) {
+    throw new Error('Failed to reset theme via removeInsertedCSS.');
+  }
+
+  console.log('[smoke] PASS');
+  app.exit(0);
+}
+
+const gotSingleInstanceLock = IS_SMOKE_TEST ? true : app.requestSingleInstanceLock();
+
+if (!gotSingleInstanceLock) {
+  app.quit();
+} else {
+  app.on('second-instance', () => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      if (mainWindow.isMinimized()) {
+        mainWindow.restore();
+      }
+      mainWindow.focus();
+    }
+  });
+
+  app.on('browser-window-focus', () => {
+    if (!IS_SMOKE_TEST) {
+      registerFocusedResetShortcut();
+    }
+  });
+
+  app.on('browser-window-blur', () => {
+    if (!BrowserWindow.getFocusedWindow()) {
+      unregisterFocusedResetShortcut();
+    }
+  });
+
+  app.on('will-quit', () => {
+    unregisterFocusedResetShortcut();
+    if (cleanupIpc) {
+      cleanupIpc();
+      cleanupIpc = null;
+    }
+  });
+
+  app.on('window-all-closed', () => {
+    if (process.platform !== 'darwin') {
+      app.quit();
+    }
+  });
+
+  void app.whenReady().then(async () => {
+    cleanupIpc = registerIpcHandlers({
+      getMainWindow: () => mainWindow,
+      getPanelWindow: () => panelWindow,
+      togglePanel: togglePanelWindow,
+      themeManager,
+    });
+
+    themeManager.onChange(() => {
+      refreshTrayMenu();
+    });
+
+    mainWindow = createMainWindow();
+    createTray();
+
+    if (IS_SMOKE_TEST) {
+      try {
+        await runSmokeTest(mainWindow);
+      } catch (err) {
+        console.error('[smoke] FAIL:', err);
+        app.exit(1);
+      }
+      return;
+    }
+
+    await mainWindow.loadURL(DOUYIN_URL);
+  });
+}

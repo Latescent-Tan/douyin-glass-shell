@@ -1,0 +1,105 @@
+/*
+ * win11-mica — Windows 11 暗色毛玻璃示例主题（纯 CSS）
+ * 仅使用 --dy-skin-* 变量与语义化 / ARIA 选择器，避免依赖构建 Hash 类名。
+ */
+
+html,
+body {
+  background-color: rgba(14, 15, 20, var(--dy-skin-bg-opacity)) !important;
+  color-scheme: dark;
+}
+
+/* 顶部导航栏：半透明磨砂 + 可拖拽窗口区域（保持交互元素不可拖拽） */
+header,
+[role="banner"] {
+  background-color: rgba(18, 20, 26, var(--dy-skin-bg-opacity)) !important;
+  backdrop-filter: blur(var(--dy-skin-blur)) saturate(140%) !important;
+  -webkit-backdrop-filter: blur(var(--dy-skin-blur)) saturate(140%) !important;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08) !important;
+  -webkit-app-region: drag;
+}
+
+header a,
+header button,
+header input,
+header [role="button"],
+header [role="search"],
+[role="banner"] a,
+[role="banner"] button,
+[role="banner"] input,
+[role="banner"] [role="button"] {
+  -webkit-app-region: no-drag;
+}
+
+/* 侧边导航与主内容区透明化，透出 Windows 11 原生 Mica 材质 */
+nav,
+aside,
+[role="navigation"] {
+  background-color: rgba(16, 18, 24, var(--dy-skin-bg-opacity)) !important;
+  backdrop-filter: blur(var(--dy-skin-blur)) !important;
+  -webkit-backdrop-filter: blur(var(--dy-skin-blur)) !important;
+  border-right: 1px solid rgba(255, 255, 255, 0.06) !important;
+}
+
+main {
+  background-color: transparent !important;
+}
+
+/* 弹窗、菜单、搜索框毛玻璃与柔和圆角 */
+[role="dialog"],
+[role="menu"],
+[role="listbox"] {
+  background-color: rgba(20, 22, 30, 0.78) !important;
+  backdrop-filter: blur(var(--dy-skin-blur)) saturate(150%) !important;
+  -webkit-backdrop-filter: blur(var(--dy-skin-blur)) saturate(150%) !important;
+  border: 1px solid rgba(255, 255, 255, 0.12) !important;
+  border-radius: var(--dy-skin-radius) !important;
+}
+
+input[type="text"],
+input[type="search"],
+textarea,
+[role="search"] {
+  border-radius: var(--dy-skin-radius) !important;
+}
+
+input[type="text"]:focus,
+input[type="search"]:focus,
+textarea:focus {
+  outline: 1px solid var(--dy-skin-accent) !important;
+  border-color: var(--dy-skin-accent) !important;
+}
+
+/* 视频容器柔和圆角 */
+video {
+  border-radius: var(--dy-skin-radius) !important;
+}
+
+/* 选中与焦点强调色 */
+::selection {
+  background-color: var(--dy-skin-accent);
+  color: #ffffff;
+}
+
+:focus-visible {
+  outline-color: var(--dy-skin-accent);
+}
+
+/* 细窄暗色玻璃滚动条 */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.2);
+  border-radius: 999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--dy-skin-accent);
+}
