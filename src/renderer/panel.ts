@@ -1,9 +1,10 @@
-// Kept free of top-level import/export so CommonJS tsc emits browser-safe JS without CommonJS wrapper.
+// Kept free of top-level import/export so CommonJS tsc emits browser-safe vanilla JS.
 (function () {
   type WindowMaterial = 'mica' | 'acrylic' | 'none';
-  type BackgroundSizeMode = 'cover' | 'contain' | 'center';
+  type BackgroundFit = 'cover' | 'contain' | 'center';
+  type WindowControlAction = 'minimize' | 'maximize' | 'close';
 
-  interface ThemeItem {
+  interface ThemeSummary {
     id: string;
     name: string;
     version: string;
@@ -14,7 +15,7 @@
     validationErrors: string[];
   }
 
-  interface ApplyResult {
+  interface ThemeApplyResult {
     ok: boolean;
     activeThemeId: string;
     warnings: string[];
@@ -24,60 +25,62 @@
 
   interface AppearanceSnapshot {
     activeThemeId: string;
-    backgroundImagePath: string | null;
-    backgroundImageName: string | null;
-    backgroundSize: BackgroundSizeMode;
-    bgOpacity: number;
+    material: WindowMaterial;
+    customBackgroundPath: string | null;
+    backgroundFit: BackgroundFit;
+    backgroundOpacity: number;
     blurPx: number;
-    radiusPx: number;
+    borderRadiusPx: number;
     accentColor: string;
-    windowMaterial: WindowMaterial;
-    appearanceEnabled: boolean;
     hasBackgroundImage: boolean;
     backgroundPreviewDataUrl: string | null;
+    backgroundImageName: string | null;
+    appearanceEnabled: boolean;
   }
 
   interface AppearancePatch {
-    backgroundSize?: BackgroundSizeMode;
-    bgOpacity?: number;
+    material?: WindowMaterial;
+    backgroundFit?: BackgroundFit;
+    backgroundOpacity?: number;
     blurPx?: number;
-    radiusPx?: number;
+    borderRadiusPx?: number;
     accentColor?: string;
-    windowMaterial?: WindowMaterial;
   }
 
   interface AppearanceActionResult {
     ok: boolean;
     cancelled?: boolean;
     error?: string;
+    config?: AppearanceSnapshot;
     snapshot?: AppearanceSnapshot;
   }
 
-  interface GlassShellApi {
-    listThemes: () => Promise<ThemeItem[]>;
-    applyTheme: (themeId: string) => Promise<ApplyResult>;
-    resetTheme: () => Promise<ApplyResult>;
+  interface DySkinApi {
+    listThemes: () => Promise<ThemeSummary[]>;
+    applyTheme: (themeId: string) => Promise<ThemeApplyResult>;
+    resetTheme: () => Promise<ThemeApplyResult>;
     onThemeChanged: (callback: (activeThemeId: string) => void) => () => void;
     toggleThemePanel: () => Promise<boolean>;
-    windowControls: {
-      minimize: () => Promise<boolean>;
-      toggleMaximize: () => Promise<boolean>;
-      close: () => Promise<boolean>;
-      setMaterial: (material: WindowMaterial) => Promise<boolean>;
-    };
-    appearance: {
-      get: () => Promise<AppearanceSnapshot | null>;
-      update: (patch: AppearancePatch) => Promise<AppearanceActionResult>;
-      pickImage: () => Promise<AppearanceActionResult>;
-      clearImage: () => Promise<AppearanceActionResult>;
-      reset: () => Promise<AppearanceActionResult>;
-      onChanged: (callback: (snapshot: AppearanceSnapshot) => void) => () => void;
-    };
+    getAppearance: () => Promise<AppearanceSnapshot | null>;
+    updateAppearance: (patch: AppearancePatch) => Promise<AppearanceActionResult>;
+    pickBackgroundImage: () => Promise<AppearanceActionResult>;
+    clearBackgroundImage: () => Promise<AppearanceActionResult>;
+    resetAppearance: () => Promise<AppearanceActionResult>;
+    onAppearanceChanged: (callback: (snapshot: AppearanceSnapshot) => void) => () => void;
+    setWindowMaterial: (material: WindowMaterial) => Promise<boolean>;
+    controlWindow: (action: WindowControlAction) => Promise<boolean>;
   }
 
-  const api = (window as unknown as { douyinGlassShell?: GlassShellApi }).douyinGlassShell;
+  const THROTTLE_MS = 50;
+
+  const win = window as unknown as {
+    dySkinApi?: DySkinApi;
+    douyinGlassShell?: DySkinApi;
+  };
+  const api = win.dySkinApi ?? win.douyinGlassShell;
 
   const listEl = document.getElementById('theme-list');
+  const activeThemePillEl = document.getElementById('active-theme-pill');
   const statusEl = document.getElementById('status-text');
   const resetBtn = document.getElementById('btn-reset');
   const resetAppearanceBtn = document.getElementById('btn-reset-appearance');
@@ -102,9 +105,11 @@
 
   const bgSizeButtons = document.querySelectorAll<HTMLButtonElement>('[data-bg-size]');
   const materialButtons = document.querySelectorAll<HTMLButtonElement>('[data-material]');
+  const accentDotButtons = document.querySelectorAll<HTMLButtonElement>('[data-accent]');
 
   let pendingPatch: AppearancePatch = {};
-  let flushTimer: number | null = null;
+  let lastDispatchAt = 0;
+  let throttleTimer: number | null = null;
   let isInteracting = false;
 
   function setStatus(message: string): void {
@@ -113,24 +118,43 @@
     }
   }
 
-  function applyPanelAccent(hex: string): void {
-    document.documentElement.style.setProperty('--panel-accent', hex);
+  function resolveSnapshot(result: AppearanceActionResult): AppearanceSnapshot | undefined {
+    return result.config ?? result.snapshot;
+  }
+
+  function syncAccentVisuals(hex: string): void {
+    const normalized = hex.toLowerCase();
+    document.documentElement.style.setProperty('--panel-accent', normalized);
+    if (accentValEl) {
+      accentValEl.textContent = normalized;
+    }
+    if (accentInput && accentInput.value.toLowerCase() !== normalized) {
+      accentInput.value = normalized;
+    }
+    for (const dot of accentDotButtons) {
+      dot.classList.toggle('active', (dot.dataset.accent || '').toLowerCase() === normalized);
+    }
   }
 
   function syncAppearanceControls(snapshot: AppearanceSnapshot): void {
+    if (activeThemePillEl) {
+      activeThemePillEl.textContent = snapshot.activeThemeId || 'default';
+    }
+
     if (bgPreviewEl && bgPreviewLabelEl) {
       if (snapshot.hasBackgroundImage && snapshot.backgroundPreviewDataUrl) {
         bgPreviewEl.classList.remove('empty');
         bgPreviewEl.classList.add('has-image');
         bgPreviewEl.style.backgroundImage = `url("${snapshot.backgroundPreviewDataUrl}")`;
         bgPreviewEl.style.backgroundSize =
-          snapshot.backgroundSize === 'center' ? 'auto' : snapshot.backgroundSize;
-        bgPreviewLabelEl.textContent = snapshot.backgroundImageName || '自定义背景图';
+          snapshot.backgroundFit === 'center' ? 'auto' : snapshot.backgroundFit;
+        bgPreviewLabelEl.textContent =
+          snapshot.backgroundImageName || snapshot.customBackgroundPath || '自定义背景照片';
       } else {
         bgPreviewEl.classList.remove('has-image');
         bgPreviewEl.classList.add('empty');
         bgPreviewEl.style.backgroundImage = '';
-        bgPreviewLabelEl.textContent = '未设置自定义背景图';
+        bgPreviewLabelEl.textContent = '点击下方按钮选择本地照片';
       }
     }
 
@@ -139,51 +163,68 @@
     }
 
     for (const btn of bgSizeButtons) {
-      btn.classList.toggle('active', btn.dataset.bgSize === snapshot.backgroundSize);
+      btn.classList.toggle('active', btn.dataset.bgSize === snapshot.backgroundFit);
     }
 
     for (const btn of materialButtons) {
-      btn.classList.toggle('active', btn.dataset.material === snapshot.windowMaterial);
+      btn.classList.toggle('active', btn.dataset.material === snapshot.material);
     }
 
     if (!isInteracting) {
-      const opacityPercent = Math.round(snapshot.bgOpacity * 100);
+      const opacityPercent = Math.round(snapshot.backgroundOpacity * 100);
       if (opacitySlider) opacitySlider.value = String(opacityPercent);
       if (opacityValEl) opacityValEl.textContent = `${opacityPercent}%`;
 
       if (blurSlider) blurSlider.value = String(snapshot.blurPx);
       if (blurValEl) blurValEl.textContent = `${snapshot.blurPx}px`;
 
-      if (radiusSlider) radiusSlider.value = String(snapshot.radiusPx);
-      if (radiusValEl) radiusValEl.textContent = `${snapshot.radiusPx}px`;
+      if (radiusSlider) radiusSlider.value = String(snapshot.borderRadiusPx);
+      if (radiusValEl) radiusValEl.textContent = `${snapshot.borderRadiusPx}px`;
 
-      if (accentInput) accentInput.value = snapshot.accentColor;
-      if (accentValEl) accentValEl.textContent = snapshot.accentColor;
+      syncAccentVisuals(snapshot.accentColor);
+    } else {
+      document.documentElement.style.setProperty('--panel-accent', snapshot.accentColor);
     }
-
-    applyPanelAccent(snapshot.accentColor);
   }
 
+  async function flushAppearancePatch(): Promise<void> {
+    if (!api) return;
+    if (throttleTimer !== null) {
+      window.clearTimeout(throttleTimer);
+      throttleTimer = null;
+    }
+    const keys = Object.keys(pendingPatch);
+    if (keys.length === 0) return;
+
+    const toSend = pendingPatch;
+    pendingPatch = {};
+    lastDispatchAt = Date.now();
+
+    const res = await api.updateAppearance(toSend);
+    if (!res.ok) {
+      setStatus(res.error || '实时更新外观失败');
+    }
+  }
+
+  // Leading + trailing 50ms throttle so slider drags stay smooth and always commit the final value.
   function scheduleAppearanceUpdate(patch: AppearancePatch): void {
     if (!api) return;
     pendingPatch = { ...pendingPatch, ...patch };
-    if (flushTimer !== null) {
+    const elapsed = Date.now() - lastDispatchAt;
+    if (elapsed >= THROTTLE_MS && throttleTimer === null) {
+      void flushAppearancePatch();
       return;
     }
-    flushTimer = window.setTimeout(async () => {
-      flushTimer = null;
-      const toSend = pendingPatch;
-      pendingPatch = {};
-      const res = await api.appearance.update(toSend);
-      if (!res.ok) {
-        setStatus(res.error || '更新外观失败');
-      }
-    }, 32);
+    if (throttleTimer === null) {
+      throttleTimer = window.setTimeout(() => {
+        void flushAppearancePatch();
+      }, Math.max(10, THROTTLE_MS - elapsed));
+    }
   }
 
   async function renderThemes(): Promise<void> {
     if (!api || !listEl) {
-      setStatus('未检测到预加载安全接口');
+      setStatus('未检测到 window.dySkinApi 安全接口');
       return;
     }
 
@@ -191,6 +232,10 @@
     listEl.innerHTML = '';
 
     for (const theme of themes) {
+      if (theme.isActive && activeThemePillEl) {
+        activeThemePillEl.textContent = theme.id;
+      }
+
       const card = document.createElement('button');
       card.type = 'button';
       card.className = theme.isActive ? 'theme-card active' : 'theme-card';
@@ -229,14 +274,14 @@
       card.appendChild(desc);
 
       card.addEventListener('click', async () => {
-        setStatus(`正在切换 ${theme.name}...`);
+        setStatus(`正在热切换至 ${theme.name}...`);
         const res = await api.applyTheme(theme.id);
         if (res.ok) {
           const warnSuffix =
             res.blockedRules.length > 0 ? `（已拦截 ${res.blockedRules.length} 条危险规则）` : '';
           setStatus(`已切换至 ${theme.name}${warnSuffix}`);
         } else {
-          setStatus(res.error || '切换失败');
+          setStatus(res.error || '切换皮肤失败');
         }
         await renderThemes();
       });
@@ -245,54 +290,60 @@
     }
   }
 
-  function bindRange(
-    el: HTMLInputElement | null,
-    onInput: (num: number) => void,
+  function bindInteractiveControl(
+    el: HTMLElement | null,
+    onUpdate: () => void,
+    onEnd?: () => void,
   ): void {
     if (!el) return;
+    const stopInteraction = () => {
+      isInteracting = false;
+      void flushAppearancePatch();
+      onEnd?.();
+    };
     el.addEventListener('pointerdown', () => {
       isInteracting = true;
     });
-    el.addEventListener('pointerup', () => {
-      isInteracting = false;
-    });
-    el.addEventListener('blur', () => {
-      isInteracting = false;
-    });
-    el.addEventListener('input', () => {
-      onInput(Number(el.value));
-    });
+    el.addEventListener('pointerup', stopInteraction);
+    el.addEventListener('pointercancel', stopInteraction);
+    el.addEventListener('blur', stopInteraction);
+    el.addEventListener('input', onUpdate);
   }
 
   if (api) {
-    api.onThemeChanged(() => {
+    api.onThemeChanged((activeThemeId) => {
+      if (activeThemePillEl) {
+        activeThemePillEl.textContent = activeThemeId;
+      }
       void renderThemes();
     });
 
-    api.appearance.onChanged((snapshot) => {
+    api.onAppearanceChanged((snapshot) => {
       syncAppearanceControls(snapshot);
     });
 
     pickBgBtn?.addEventListener('click', async () => {
-      setStatus('正在选择本地背景图片...');
-      const res = await api.appearance.pickImage();
+      setStatus('正在选择本地照片...');
+      const res = await api.pickBackgroundImage();
       if (res.cancelled) {
         setStatus('已取消选择');
         return;
       }
-      if (res.ok && res.snapshot) {
-        syncAppearanceControls(res.snapshot);
-        setStatus('已应用自定义背景图');
+      const snapshot = resolveSnapshot(res);
+      if (res.ok && snapshot) {
+        syncAppearanceControls(snapshot);
+        setStatus('已应用自定义背景照片');
       } else {
-        setStatus(res.error || '导入图片失败');
+        setStatus(res.error || '导入背景照片失败');
       }
     });
 
     clearBgBtn?.addEventListener('click', async () => {
-      const res = await api.appearance.clearImage();
-      if (res.ok && res.snapshot) {
-        syncAppearanceControls(res.snapshot);
-        setStatus('已清除自定义背景图');
+      const res = await api.clearBackgroundImage();
+      const snapshot = resolveSnapshot(res);
+      if (res.ok && snapshot) {
+        syncAppearanceControls(snapshot);
+        setStatus('已清除自定义背景');
       } else {
         setStatus(res.error || '清除背景失败');
       }
@@ -300,11 +351,12 @@
 
     for (const btn of bgSizeButtons) {
       btn.addEventListener('click', async () => {
-        const size = btn.dataset.bgSize as BackgroundSizeMode | undefined;
-        if (!size) return;
-        const res = await api.appearance.update({ backgroundSize: size });
-        if (res.ok && res.snapshot) {
-          syncAppearanceControls(res.snapshot);
+        const fit = btn.dataset.bgSize as BackgroundFit | undefined;
+        if (!fit) return;
+        const res = await api.updateAppearance({ backgroundFit: fit });
+        const snapshot = resolveSnapshot(res);
+        if (res.ok && snapshot) {
+          syncAppearanceControls(snapshot);
           setStatus(`背景缩放模式：${btn.textContent}`);
         } else {
           setStatus(res.error || '更新缩放模式失败');
@@ -312,57 +364,75 @@
       });
     }
 
-    bindRange(opacitySlider, (val) => {
+    bindInteractiveControl(opacitySlider, () => {
+      if (!opacitySlider) return;
+      const val = Number(opacitySlider.value);
       if (opacityValEl) opacityValEl.textContent = `${val}%`;
-      scheduleAppearanceUpdate({ bgOpacity: val / 100 });
+      scheduleAppearanceUpdate({ backgroundOpacity: val / 100 });
     });
 
-    bindRange(blurSlider, (val) => {
+    bindInteractiveControl(blurSlider, () => {
+      if (!blurSlider) return;
+      const val = Number(blurSlider.value);
       if (blurValEl) blurValEl.textContent = `${val}px`;
       scheduleAppearanceUpdate({ blurPx: val });
     });
 
-    bindRange(radiusSlider, (val) => {
+    bindInteractiveControl(radiusSlider, () => {
+      if (!radiusSlider) return;
+      const val = Number(radiusSlider.value);
       if (radiusValEl) radiusValEl.textContent = `${val}px`;
-      scheduleAppearanceUpdate({ radiusPx: val });
+      scheduleAppearanceUpdate({ borderRadiusPx: val });
     });
 
-    accentInput?.addEventListener('pointerdown', () => {
-      isInteracting = true;
-    });
-    accentInput?.addEventListener('pointerup', () => {
-      isInteracting = false;
-    });
-    accentInput?.addEventListener('blur', () => {
-      isInteracting = false;
-    });
-    accentInput?.addEventListener('input', () => {
+    bindInteractiveControl(accentInput, () => {
+      if (!accentInput) return;
       const hex = accentInput.value.toLowerCase();
-      if (accentValEl) accentValEl.textContent = hex;
-      applyPanelAccent(hex);
+      syncAccentVisuals(hex);
       scheduleAppearanceUpdate({ accentColor: hex });
     });
+
+    for (const dot of accentDotButtons) {
+      dot.addEventListener('click', async () => {
+        const hex = (dot.dataset.accent || '').toLowerCase();
+        if (!hex) return;
+        isInteracting = false;
+        syncAccentVisuals(hex);
+        const res = await api.updateAppearance({ accentColor: hex });
+        const snapshot = resolveSnapshot(res);
+        if (res.ok && snapshot) {
+          syncAppearanceControls(snapshot);
+          setStatus(`强调色已切换为 ${hex}`);
+        } else {
+          setStatus(res.error || '更新强调色失败');
+        }
+      });
+    }
 
     for (const btn of materialButtons) {
       btn.addEventListener('click', async () => {
         const material = btn.dataset.material as WindowMaterial | undefined;
         if (!material) return;
-        const res = await api.appearance.update({ windowMaterial: material });
-        if (res.ok && res.snapshot) {
-          syncAppearanceControls(res.snapshot);
-          setStatus(`已切换窗口材质为 ${material}`);
+        const ok = await api.setWindowMaterial(material);
+        if (ok) {
+          for (const item of materialButtons) {
+            item.classList.toggle('active', item.dataset.material === material);
+          }
+          setStatus(`已切换窗口材质为 ${btn.textContent}`);
         } else {
-          setStatus('当前系统不支持该材质');
+          setStatus('当前系统不支持该窗口材质');
         }
       });
     }
 
     resetAppearanceBtn?.addEventListener('click', async () => {
       isInteracting = false;
-      const res = await api.appearance.reset();
-      if (res.ok && res.snapshot) {
-        syncAppearanceControls(res.snapshot);
-        setStatus('已重置外观参数并清除背景图');
+      pendingPatch = {};
+      const res = await api.resetAppearance();
+      const snapshot = resolveSnapshot(res);
+      if (res.ok && snapshot) {
+        syncAppearanceControls(snapshot);
+        setStatus('已重置外观参数与背景图');
       } else {
         setStatus(res.error || '重置外观失败');
       }
@@ -370,17 +440,18 @@
 
     resetBtn?.addEventListener('click', async () => {
       isInteracting = false;
+      pendingPatch = {};
       const res = await api.resetTheme();
-      setStatus(res.ok ? '已一键还原默认主题' : res.error || '还原失败');
+      setStatus(res.ok ? '已一键恢复默认主题（Ctrl+Shift+R）' : res.error || '恢复默认失败');
       await renderThemes();
     });
 
     minBtn?.addEventListener('click', () => {
-      void api.windowControls.minimize();
+      void api.controlWindow('minimize');
     });
 
     maxBtn?.addEventListener('click', () => {
-      void api.windowControls.toggleMaximize();
+      void api.controlWindow('maximize');
     });
 
     hideBtn?.addEventListener('click', () => {
@@ -388,12 +459,12 @@
     });
 
     void renderThemes();
-    void api.appearance.get().then((snapshot) => {
+    void api.getAppearance().then((snapshot) => {
       if (snapshot) {
         syncAppearanceControls(snapshot);
       }
     });
   } else {
-    setStatus('未检测到 window.douyinGlassShell');
+    setStatus('未检测到 window.dySkinApi');
   }
 })();
