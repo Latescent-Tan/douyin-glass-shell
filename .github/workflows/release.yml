@@ -1,0 +1,90 @@
+name: Release Windows
+
+on:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    if: github.ref_type == 'tag' && github.event.created && !github.event.deleted && !github.event.forced
+    uses: ./.github/workflows/windows.yml
+
+  publish:
+    needs: verify
+    runs-on: windows-latest
+    timeout-minutes: 15
+    # Protect version tags. Configure required reviewers and disable bypass on this environment.
+    environment: release
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      # An unconfigured GitHub environment can be created automatically without a review gate.
+      - name: Require a protected environment and an approved deployment
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT_ID: ${{ needs.verify.outputs.artifact-id }}
+        run: |
+          if ($env:ARTIFACT_ID -cnotmatch '\A[1-9][0-9]*\z') { throw 'Missing verified artifact ID.' }
+          $repo = "$env:GITHUB_API_URL/repos/$env:GITHUB_REPOSITORY"
+          $headers = @{ Authorization = "Bearer $env:GH_TOKEN" }
+          $environment = Invoke-RestMethod -Uri "$repo/environments/release" -Headers $headers
+          $rules = $environment.protection_rules | Where-Object {
+            $_.type -eq 'required_reviewers' -and $_.reviewers.Count -gt 0
+          }
+          $reviews = Invoke-RestMethod -Uri "$repo/actions/runs/$env:GITHUB_RUN_ID/approvals" -Headers $headers
+          $approved = $reviews | Where-Object {
+            $_.state -eq 'approved' -and $_.user.type -eq 'User' -and $_.environments.id -contains $environment.id
+          }
+          if (!$environment.id -or !$rules -or !$approved) {
+            throw 'A human must approve the protected release environment.'
+          }
+
+      # Download by immutable ID from this run. Never check out or execute tagged code with write access.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.verify.outputs.artifact-id }}
+          merge-multiple: true
+          digest-mismatch: error
+          path: verified
+
+      - name: Recheck the exact assets and tag commit, then publish
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MANIFEST_SHA256: ${{ needs.verify.outputs.manifest-sha256 }}
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          if ($tag -cnotmatch '\Av(0|[1-9][0-9]*)(\.(0|[1-9][0-9]*)){2}\z') { throw 'Invalid version tag.' }
+          $prefix = "Douyin-Glass-Shell-$($tag.Substring(1))-x64"
+          $packages = @("$prefix-Setup.exe", "$prefix-Portable.exe")
+          $expected = $packages + 'SHA256SUMS.txt'
+          $files = @(Get-ChildItem -LiteralPath verified -Force)
+          if ($files.Count -ne $expected.Count -or ($files | Where-Object {
+            $_.PSIsContainer -or $_.LinkType -or !$_.Length -or $_.Name -cnotin $expected
+          })) { throw 'Unexpected release contents.' }
+
+          $manifest = 'verified/SHA256SUMS.txt'
+          $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $manifest).Hash.ToLowerInvariant()
+          if ($hash -cne $env:MANIFEST_SHA256) { throw 'Manifest digest mismatch.' }
+          $lines = @(Get-Content -LiteralPath $manifest)
+          if ($lines.Count -ne $packages.Count) { throw 'Invalid manifest.' }
+          foreach ($file in $packages) {
+            $digest = (Get-FileHash -Algorithm SHA256 -LiteralPath "verified/$file").Hash.ToLowerInvariant()
+            if ($lines -cnotcontains "$digest  $file") { throw "Checksum mismatch for $file." }
+          }
+
+          # Resolve both lightweight and annotated tags to their current commit.
+          $url = "$env:GITHUB_API_URL/repos/$env:GITHUB_REPOSITORY/commits/refs/tags/$tag"
+          $commit = Invoke-RestMethod -Uri $url -Headers @{ Authorization = "Bearer $env:GH_TOKEN" }
+          if ($commit.sha -cne $env:GITHUB_SHA) { throw 'Tag moved after verification.' }
+          $assets = $expected | ForEach-Object { "verified/$_" }
+          gh release create $tag @assets --repo $env:GITHUB_REPOSITORY --verify-tag --generate-notes

@@ -1,0 +1,83 @@
+name: Windows CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_call:
+    outputs:
+      artifact-id:
+        description: Verified Windows release artifact from this run
+        value: ${{ jobs.windows.outputs.artifact-id }}
+      manifest-sha256:
+        description: SHA-256 of the verified SHA256SUMS.txt
+        value: ${{ jobs.windows.outputs.manifest-sha256 }}
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
+      manifest-sha256: ${{ steps.digest.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+
+      - name: Check the release tag before installing dependencies
+        id: tag
+        if: github.ref_type == 'tag'
+        shell: pwsh
+        run: |
+          $version = (Get-Content -LiteralPath package.json -Raw | ConvertFrom-Json).version
+          $lock = Get-Content -LiteralPath package-lock.json -Raw | ConvertFrom-Json -AsHashtable
+          if ($version -isnot [string] -or $version -cnotmatch '\A(0|[1-9][0-9]*)(\.(0|[1-9][0-9]*)){2}\z' -or
+              $env:GITHUB_REF -cne "refs/tags/v$version" -or
+              $lock.version -isnot [string] -or $lock.version -cne $version -or
+              $lock.packages[''].version -isnot [string] -or $lock.packages[''].version -cne $version) {
+            throw 'Expected an exact vX.Y.Z tag matching package.json and both package-lock.json versions.'
+          }
+          "version=$version" >> $env:GITHUB_OUTPUT
+
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+      - run: npm run smoke
+      - run: npm run build:win
+      - name: Verify packages, themes and unpacked Electron smoke test
+        run: npm run verify:win
+
+      # PRs and main pushes need no release artifact or publishing credentials.
+      - name: Record verified manifest digest
+        id: digest
+        if: github.ref_type == 'tag'
+        shell: pwsh
+        run: |
+          $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath release/SHA256SUMS.txt).Hash.ToLowerInvariant()
+          "sha256=$hash" >> $env:GITHUB_OUTPUT
+          "SHA256SUMS.txt SHA-256 for $env:GITHUB_REF_NAME at $env:GITHUB_SHA is $hash" >> $env:GITHUB_STEP_SUMMARY
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: upload
+        if: github.ref_type == 'tag'
+        with:
+          name: windows-x64-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            release/Douyin-Glass-Shell-${{ steps.tag.outputs.version }}-x64-Setup.exe
+            release/Douyin-Glass-Shell-${{ steps.tag.outputs.version }}-x64-Portable.exe
+            release/SHA256SUMS.txt
+          if-no-files-found: error
+          compression-level: 0
