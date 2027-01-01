@@ -9,8 +9,11 @@ import {
   type Input,
   Menu,
   nativeImage,
+  session,
   shell,
   Tray,
+  type WebContents,
+  WebContentsView,
 } from 'electron';
 import type { WindowMaterial } from '../shared/types';
 import { AppearanceStore } from './appearance-store';
@@ -21,6 +24,37 @@ const DOUYIN_URL = 'https://www.douyin.com';
 const FALLBACK_THEME_ID = 'default';
 const RESET_ACCELERATOR = 'CommandOrControl+Shift+R';
 const IS_SMOKE_TEST = process.argv.includes('--smoke-test');
+const TOPBAR_HEIGHT = 38;
+const ALLOWED_PERMISSIONS = new Set<string>([
+  'fullscreen',
+  'media',
+  'mediaKeySystem',
+  'clipboard-sanitized-write',
+]);
+const CLEAN_CHROME_USER_AGENT = `Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${process.versions.chrome} Safari/537.36`;
+
+// Prevent Chromium Cast/mDNS discovery from binding local UDP ports and triggering Firewall popups.
+app.commandLine.appendSwitch('disable-features', 'MediaRouter');
+app.userAgentFallback = CLEAN_CHROME_USER_AGENT;
+
+function optimizeBackgroundImageForCss(
+  buffer: Buffer,
+  _mime: string,
+): { buffer: Buffer; mime: string } | null {
+  let img = nativeImage.createFromBuffer(buffer);
+  if (img.isEmpty()) {
+    return null;
+  }
+  const size = img.getSize();
+  if (size.width > 2560) {
+    img = img.resize({ width: 2560, quality: 'good' });
+  }
+  const jpeg = img.toJPEG(90);
+  if (jpeg.length === 0) {
+    return null;
+  }
+  return { buffer: jpeg, mime: 'image/jpeg' };
+}
 
 const themesRootDir = app.isPackaged
   ? path.join(process.resourcesPath, 'themes')
@@ -31,15 +65,19 @@ const smokeTempDir = IS_SMOKE_TEST
   : null;
 
 const userDataDir = smokeTempDir ?? app.getPath('userData');
-const appearanceStore = new AppearanceStore(userDataDir);
+const isFirstLaunch =
+  !IS_SMOKE_TEST && !fs.existsSync(path.join(userDataDir, 'user-appearance.json'));
+const appearanceStore = new AppearanceStore(userDataDir, optimizeBackgroundImageForCss);
 const themeManager = new ThemeManager(themesRootDir, appearanceStore);
 
 let mainWindow: BrowserWindow | null = null;
+let douyinView: WebContentsView | null = null;
 let panelWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let cleanupIpc: (() => void) | null = null;
 let hasAppliedInitialTheme = false;
 let isResetShortcutRegistered = false;
+let isDouyinFullscreen = false;
 
 /**
  * Generates an original 16x16 translucent glass-square icon in memory
@@ -122,8 +160,106 @@ function isAllowedDouyinUrl(urlString: string): boolean {
   }
 }
 
-function attachShortcuts(target: BrowserWindow): void {
-  target.webContents.on('before-input-event', (event, input: Input) => {
+function isStoreRedirectUrl(urlString: string): boolean {
+  try {
+    const parsed = new URL(urlString);
+    if (parsed.protocol === 'ms-windows-store:') {
+      return true;
+    }
+    const host = parsed.hostname.toLowerCase();
+    if (host === 'apps.microsoft.com') {
+      return true;
+    }
+    if (
+      (host === 'microsoft.com' || host === 'www.microsoft.com') &&
+      parsed.pathname.toLowerCase().includes('/store/')
+    ) {
+      return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+function isAllowedWebNavigationUrl(urlString: string, allowBlob: boolean): boolean {
+  if (isStoreRedirectUrl(urlString)) {
+    return false;
+  }
+  try {
+    const parsed = new URL(urlString);
+    const protocol = parsed.protocol.toLowerCase();
+    if (protocol === 'https:' || protocol === 'http:' || protocol === 'about:' || protocol === 'data:') {
+      return true;
+    }
+    if (allowBlob && protocol === 'blob:') {
+      return true;
+    }
+    // Block all OS/custom app protocols (douyin://, bytedance://, snssdk*, aweme:, ms-windows-store:, etc.).
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+function getDouyinWebContents(): WebContents | null {
+  if (!douyinView || douyinView.webContents.isDestroyed()) {
+    return null;
+  }
+  return douyinView.webContents;
+}
+
+function installSessionSecurityGuards(): void {
+  const defaultSession = session.defaultSession;
+  defaultSession.setUserAgent(CLEAN_CHROME_USER_AGENT);
+  defaultSession.setPermissionRequestHandler((_webContents, permission, callback) => {
+    callback(ALLOWED_PERMISSIONS.has(permission));
+  });
+  defaultSession.setPermissionCheckHandler((_webContents, permission) => {
+    return ALLOWED_PERMISSIONS.has(permission);
+  });
+}
+
+function attachNavigationGuards(target: WebContents): void {
+  target.on('will-navigate', (event, url) => {
+    if (!isAllowedWebNavigationUrl(url, false)) {
+      event.preventDefault();
+    }
+  });
+
+  // Also block hidden iframe/subframe protocol launches (e.g. douyin://, bytedance://, ms-windows-store://).
+  target.on('will-frame-navigate', (details) => {
+    if (!isAllowedWebNavigationUrl(details.url, true)) {
+      details.preventDefault();
+    }
+  });
+
+  target.on('will-redirect', (details) => {
+    if (!isAllowedWebNavigationUrl(details.url, false)) {
+      details.preventDefault();
+    }
+  });
+}
+
+function syncDouyinViewBounds(): void {
+  if (!mainWindow || mainWindow.isDestroyed() || !douyinView) {
+    return;
+  }
+  const { width, height } = mainWindow.getContentBounds();
+  if (isDouyinFullscreen) {
+    douyinView.setBounds({ x: 0, y: 0, width, height });
+    return;
+  }
+  douyinView.setBounds({
+    x: 0,
+    y: TOPBAR_HEIGHT,
+    width,
+    height: Math.max(0, height - TOPBAR_HEIGHT),
+  });
+}
+
+function attachShortcuts(target: WebContents): void {
+  target.on('before-input-event', (event, input: Input) => {
     if (input.type !== 'keyDown') {
       return;
     }
@@ -133,8 +269,9 @@ function attachShortcuts(target: BrowserWindow): void {
 
     if (hasPrimaryModifier && input.shift && key === 'r') {
       event.preventDefault();
-      if (mainWindow && !mainWindow.isDestroyed()) {
-        void themeManager.resetAll(mainWindow.webContents);
+      const douyinWc = getDouyinWebContents();
+      if (douyinWc) {
+        void themeManager.resetAll(douyinWc);
       }
       return;
     }
@@ -151,8 +288,9 @@ function registerFocusedResetShortcut(): void {
     return;
   }
   isResetShortcutRegistered = globalShortcut.register(RESET_ACCELERATOR, () => {
-    if (mainWindow && !mainWindow.isDestroyed()) {
-      void themeManager.resetAll(mainWindow.webContents);
+    const douyinWc = getDouyinWebContents();
+    if (douyinWc) {
+      void themeManager.resetAll(douyinWc);
     }
   });
 }
@@ -179,8 +317,9 @@ function refreshTrayMenu(): void {
     checked: theme.id === activeId,
     enabled: theme.isValid,
     click: () => {
-      if (mainWindow && !mainWindow.isDestroyed()) {
-        void themeManager.applyTheme(mainWindow.webContents, theme.id);
+      const douyinWc = getDouyinWebContents();
+      if (douyinWc) {
+        void themeManager.applyTheme(douyinWc, theme.id);
       }
     },
   }));
@@ -197,8 +336,9 @@ function refreshTrayMenu(): void {
     {
       label: '一键还原默认 (Ctrl+Shift+R)',
       click: () => {
-        if (mainWindow && !mainWindow.isDestroyed()) {
-          void themeManager.resetAll(mainWindow.webContents);
+        const douyinWc = getDouyinWebContents();
+        if (douyinWc) {
+          void themeManager.resetAll(douyinWc);
         }
       },
     },
@@ -243,8 +383,15 @@ function togglePanelWindow(): void {
     minWidth: 360,
     minHeight: 540,
     resizable: true,
-    frame: false,
+    minimizable: false,
+    maximizable: false,
+    autoHideMenuBar: true,
     titleBarStyle: 'hidden',
+    titleBarOverlay: {
+      color: '#00000000',
+      symbolColor: '#e5e7eb',
+      height: TOPBAR_HEIGHT,
+    },
     backgroundColor: '#00000000',
     transparent: false,
     alwaysOnTop: false,
@@ -254,7 +401,7 @@ function togglePanelWindow(): void {
 
   const panelMaterial: WindowMaterial = savedMaterial === 'none' ? 'mica' : savedMaterial;
   panelWindow = createBrowserWindowWithMaterial(panelOptions, panelMaterial);
-  attachShortcuts(panelWindow);
+  attachShortcuts(panelWindow.webContents);
   panelWindow.on('closed', () => {
     panelWindow = null;
   });
@@ -262,52 +409,84 @@ function togglePanelWindow(): void {
   void panelWindow.loadFile(path.join(__dirname, '../renderer/index.html'));
 }
 
-function createMainWindow(): BrowserWindow {
+function createMainWindow(): { win: BrowserWindow; view: WebContentsView } {
   const savedMaterial = appearanceStore.getAppearance().material;
   const windowOptions: BrowserWindowConstructorOptions = {
     width: 1280,
     height: 820,
     minWidth: 960,
     minHeight: 640,
-    frame: false,
+    autoHideMenuBar: true,
     titleBarStyle: 'hidden',
     titleBarOverlay: {
       color: '#00000000',
       symbolColor: '#e5e7eb',
-      height: 34,
+      height: TOPBAR_HEIGHT,
     },
     backgroundColor: '#00000000',
     // IMPORTANT: Keep transparent: false when using Windows 11 backgroundMaterial: 'mica'.
+    // Omit frame: false so Windows renders exactly ONE native caption-button group via titleBarOverlay.
     transparent: false,
     show: !IS_SMOKE_TEST,
     webPreferences: getStrictWebPreferences('douyin.js'),
   };
 
   const win = createBrowserWindowWithMaterial(windowOptions, savedMaterial);
-  attachShortcuts(win);
+  const view = new WebContentsView({
+    webPreferences: getStrictWebPreferences('douyin.js'),
+  });
+  view.webContents.setUserAgent(CLEAN_CHROME_USER_AGENT);
+  view.setBackgroundColor('#00000000');
+  win.contentView.addChildView(view);
 
-  win.webContents.setWindowOpenHandler(({ url }) => {
+  douyinView = view;
+  mainWindow = win;
+  syncDouyinViewBounds();
+
+  attachShortcuts(win.webContents);
+  attachShortcuts(view.webContents);
+  attachNavigationGuards(view.webContents);
+
+  win.on('resize', syncDouyinViewBounds);
+  win.on('maximize', syncDouyinViewBounds);
+  win.on('unmaximize', syncDouyinViewBounds);
+  win.on('enter-full-screen', syncDouyinViewBounds);
+  win.on('leave-full-screen', syncDouyinViewBounds);
+
+  view.webContents.on('enter-html-full-screen', () => {
+    isDouyinFullscreen = true;
+    syncDouyinViewBounds();
+  });
+  view.webContents.on('leave-html-full-screen', () => {
+    isDouyinFullscreen = false;
+    syncDouyinViewBounds();
+  });
+
+  view.webContents.setWindowOpenHandler(({ url }) => {
     if (isAllowedDouyinUrl(url)) {
-      void win.loadURL(url);
+      void view.webContents.loadURL(url);
       return { action: 'deny' };
     }
-    try {
-      const parsed = new URL(url);
-      if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
-        void shell.openExternal(url);
+    if (isAllowedWebNavigationUrl(url, false)) {
+      try {
+        const parsed = new URL(url);
+        if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+          void shell.openExternal(url);
+        }
+      } catch {
+        // Ignore malformed URLs.
       }
-    } catch {
-      // Ignore malformed URLs.
     }
     return { action: 'deny' };
   });
 
   win.on('closed', () => {
+    douyinView = null;
     mainWindow = null;
   });
 
   if (!IS_SMOKE_TEST) {
-    win.webContents.on('dom-ready', () => {
+    view.webContents.on('dom-ready', () => {
       if (!hasAppliedInitialTheme) {
         hasAppliedInitialTheme = true;
         const saved = appearanceStore.getAppearance();
@@ -317,14 +496,14 @@ function createMainWindow(): BrowserWindow {
         const themes = themeManager.listThemes();
         const canUseSaved = themes.some((t) => t.id === saved.activeThemeId && t.isValid);
         const initialId = canUseSaved ? saved.activeThemeId : FALLBACK_THEME_ID;
-        void themeManager.applyTheme(win.webContents, initialId);
+        void themeManager.applyTheme(view.webContents, initialId);
         return;
       }
-      void themeManager.reapplyCurrentTheme(win.webContents);
+      void themeManager.reapplyCurrentTheme(view.webContents);
     });
   }
 
-  return win;
+  return { win, view };
 }
 
 function cleanupSmokeTempDir(): void {
@@ -338,9 +517,10 @@ function cleanupSmokeTempDir(): void {
   }
 }
 
-async function runSmokeTest(win: BrowserWindow): Promise<void> {
+async function runSmokeTest(win: BrowserWindow, targetWc: WebContents): Promise<void> {
+  await win.loadFile(path.join(__dirname, '../renderer/topbar.html'));
   const html = '<html><head><title>Smoke</title></head><body><main>Smoke Test</main></body></html>';
-  await win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
+  await targetWc.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
 
   const themes = themeManager.listThemes();
   if (!themes.some((t) => t.id === 'default' && t.isValid)) {
@@ -350,7 +530,7 @@ async function runSmokeTest(win: BrowserWindow): Promise<void> {
     throw new Error('Missing valid "win11-mica" theme.');
   }
 
-  const applyResult = await themeManager.applyTheme(win.webContents, 'win11-mica');
+  const applyResult = await themeManager.applyTheme(targetWc, 'win11-mica');
   if (!applyResult.ok || themeManager.getActiveCssKeys().currentThemeCssKey === null) {
     throw new Error(`Failed to apply win11-mica theme: ${applyResult.error ?? 'currentThemeCssKey is null'}`);
   }
@@ -398,7 +578,7 @@ async function runSmokeTest(win: BrowserWindow): Promise<void> {
     backgroundFit: 'contain',
   });
 
-  await themeManager.applyAppearance(win.webContents);
+  await themeManager.applyAppearance(targetWc);
   const keys = themeManager.getActiveCssKeys();
   if (!keys.currentAppearanceCssKey || !keys.currentThemeCssKey) {
     throw new Error(`Expected dual-layer CSS keys to be active: ${JSON.stringify(keys)}`);
@@ -431,8 +611,19 @@ async function runSmokeTest(win: BrowserWindow): Promise<void> {
     fs.rmSync(corruptDir, { recursive: true, force: true });
   }
 
+  // Verify protocol blocker rejects store/app schemes while keeping https allowed.
+  if (
+    isAllowedWebNavigationUrl('douyin://home', false) ||
+    isAllowedWebNavigationUrl('bytedance://dispatch', true) ||
+    isAllowedWebNavigationUrl('ms-windows-store://pdp/?productid=123', true) ||
+    isAllowedWebNavigationUrl('https://apps.microsoft.com/detail/9n123456', false) ||
+    !isAllowedWebNavigationUrl('https://www.douyin.com', false)
+  ) {
+    throw new Error('Protocol/store navigation guard check failed.');
+  }
+
   // Verify Ctrl+Shift+R resetAll() clears both CSS layers.
-  const resetResult = await themeManager.resetAll(win.webContents);
+  const resetResult = await themeManager.resetAll(targetWc);
   const keysAfterReset = themeManager.getActiveCssKeys();
   if (
     !resetResult.ok ||
@@ -490,8 +681,11 @@ if (!gotSingleInstanceLock) {
   });
 
   void app.whenReady().then(async () => {
+    installSessionSecurityGuards();
+
     cleanupIpc = registerIpcHandlers({
       getMainWindow: () => mainWindow,
+      getDouyinWebContents,
       getPanelWindow: () => panelWindow,
       togglePanel: togglePanelWindow,
       themeManager,
@@ -502,12 +696,12 @@ if (!gotSingleInstanceLock) {
       refreshTrayMenu();
     });
 
-    mainWindow = createMainWindow();
+    const { win, view } = createMainWindow();
     createTray();
 
     if (IS_SMOKE_TEST) {
       try {
-        await runSmokeTest(mainWindow);
+        await runSmokeTest(win, view.webContents);
       } catch (err) {
         cleanupSmokeTempDir();
         console.error('[smoke] FAIL:', err);
@@ -516,6 +710,12 @@ if (!gotSingleInstanceLock) {
       return;
     }
 
-    await mainWindow.loadURL(DOUYIN_URL);
+    await win.loadFile(path.join(__dirname, '../renderer/topbar.html'));
+    syncDouyinViewBounds();
+    void view.webContents.loadURL(DOUYIN_URL);
+
+    if (isFirstLaunch) {
+      togglePanelWindow();
+    }
   });
 }

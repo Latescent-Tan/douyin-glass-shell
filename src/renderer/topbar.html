@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; style-src 'self'; script-src 'self';"
+    />
+    <title>Douyin Glass Shell</title>
+    <link rel="stylesheet" href="./topbar.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="topbar-brand">
+        <span class="brand-orb" aria-hidden="true"></span>
+        <span class="brand-title">Douyin Glass Shell</span>
+        <span id="topbar-theme-pill" class="theme-pill">default</span>
+      </div>
+      <div class="topbar-actions">
+        <button id="btn-open-panel" class="action-btn primary" type="button" title="打开/隐藏皮肤与自定义背景面板 (Ctrl+Shift+T)">
+          皮肤与背景
+        </button>
+        <button id="btn-quick-reset" class="action-btn subtle" type="button" title="一键清除所有注入样式并恢复默认 (Ctrl+Shift+R)">
+          还原默认
+        </button>
+      </div>
+    </header>
+    <script src="./topbar.js"></script>
+  </body>
+</html>

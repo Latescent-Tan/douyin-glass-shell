@@ -32,6 +32,13 @@ export type ImportImageResult =
   | { ok: true; appearance: UserAppearance }
   | { ok: false; error: string };
 
+export type ImageCssOptimizer = (
+  buffer: Buffer,
+  mime: string,
+) => { buffer: Buffer; mime: string } | null;
+
+const OPTIMIZE_THRESHOLD_BYTES = 900 * 1024;
+
 export const MAX_CUSTOM_BG_BYTES = 15 * 1024 * 1024;
 export const ALLOWED_IMAGE_EXTENSIONS = ['.png', '.jpg', '.jpeg', '.webp', '.gif'] as const;
 
@@ -129,16 +136,32 @@ export class AppearanceStore {
   private readonly userDataDir: string;
   private readonly backgroundsDir: string;
   private readonly configFilePath: string;
+  private readonly imageOptimizer: ImageCssOptimizer | null;
   private state: UserAppearance;
   private cachedDataUrlPath: string | null = null;
   private cachedDataUrl: string | null = null;
   private importSeq = 0;
 
-  constructor(userDataDir: string) {
+  constructor(userDataDir: string, imageOptimizer?: ImageCssOptimizer) {
     this.userDataDir = path.resolve(userDataDir);
     this.backgroundsDir = path.join(this.userDataDir, 'custom-backgrounds');
     this.configFilePath = path.join(this.userDataDir, 'user-appearance.json');
+    this.imageOptimizer = imageOptimizer ?? null;
     this.state = this.loadFromDisk();
+  }
+
+  private encodeImageForCss(buffer: Buffer, mime: string): string {
+    if (this.imageOptimizer && mime !== 'image/gif' && buffer.length > OPTIMIZE_THRESHOLD_BYTES) {
+      try {
+        const optimized = this.imageOptimizer(buffer, mime);
+        if (optimized && optimized.buffer.length > 0 && optimized.mime) {
+          return `data:${optimized.mime};base64,${optimized.buffer.toString('base64')}`;
+        }
+      } catch {
+        // Fallback safely to original image bytes.
+      }
+    }
+    return `data:${mime};base64,${buffer.toString('base64')}`;
   }
 
   public getConfigFilePath(): string {
@@ -248,7 +271,7 @@ export class AppearanceStore {
       return { ...DEFAULT_USER_APPEARANCE };
     }
     try {
-      const raw = fs.readFileSync(this.configFilePath, 'utf8');
+      const raw = fs.readFileSync(this.configFilePath, 'utf8').replace(/^\uFEFF/, '');
       const parsed: unknown = JSON.parse(raw);
       return this.sanitizeAppearance(parsed);
     } catch {
@@ -355,7 +378,7 @@ export class AppearanceStore {
       if (!mime) {
         return null;
       }
-      const dataUrl = `data:${mime};base64,${buffer.toString('base64')}`;
+      const dataUrl = this.encodeImageForCss(buffer, mime);
       this.cachedDataUrlPath = filePath;
       this.cachedDataUrl = dataUrl;
       return dataUrl;
@@ -498,7 +521,7 @@ export class AppearanceStore {
     };
 
     this.cachedDataUrlPath = targetPath;
-    this.cachedDataUrl = `data:${detectedMime};base64,${buffer.toString('base64')}`;
+    this.cachedDataUrl = this.encodeImageForCss(buffer, detectedMime);
 
     this.saveToDisk();
     this.cleanupUnusedBackgrounds();

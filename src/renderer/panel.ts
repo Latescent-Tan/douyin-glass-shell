@@ -84,9 +84,6 @@
   const statusEl = document.getElementById('status-text');
   const resetBtn = document.getElementById('btn-reset');
   const resetAppearanceBtn = document.getElementById('btn-reset-appearance');
-  const minBtn = document.getElementById('btn-min');
-  const maxBtn = document.getElementById('btn-max');
-  const hideBtn = document.getElementById('btn-hide-panel');
 
   const bgPreviewEl = document.getElementById('bg-preview');
   const bgPreviewLabelEl = document.getElementById('bg-preview-label');
@@ -444,18 +441,6 @@
       const res = await api.resetTheme();
       setStatus(res.ok ? '已一键恢复默认主题（Ctrl+Shift+R）' : res.error || '恢复默认失败');
       await renderThemes();
-    });
-
-    minBtn?.addEventListener('click', () => {
-      void api.controlWindow('minimize');
-    });
-
-    maxBtn?.addEventListener('click', () => {
-      void api.controlWindow('maximize');
-    });
-
-    hideBtn?.addEventListener('click', () => {
-      void api.toggleThemePanel();
     });
 
     void renderThemes();

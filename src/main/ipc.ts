@@ -1,4 +1,4 @@
-import { type BrowserWindow, dialog, ipcMain } from 'electron';
+import { type BrowserWindow, type WebContents, dialog, ipcMain } from 'electron';
 import {
   IpcChannels,
   type BackgroundFit,
@@ -22,6 +22,7 @@ const ALLOWED_CONTROL_ACTIONS = new Set<WindowControlAction>(['minimize', 'maxim
 
 export interface RegisterIpcOptions {
   getMainWindow: () => BrowserWindow | null;
+  getDouyinWebContents?: () => WebContents | null;
   getPanelWindow: () => BrowserWindow | null;
   togglePanel: () => void;
   themeManager: ThemeManager;
@@ -42,12 +43,32 @@ function applyNativeMaterial(mainWin: BrowserWindow | null, material: WindowMate
 }
 
 export function registerIpcHandlers(options: RegisterIpcOptions): () => void {
-  const { getMainWindow, getPanelWindow, togglePanel, themeManager, appearanceStore } = options;
+  const {
+    getMainWindow,
+    getDouyinWebContents,
+    getPanelWindow,
+    togglePanel,
+    themeManager,
+    appearanceStore,
+  } = options;
+
+  const getTargetWebContents = (): WebContents | null => {
+    if (getDouyinWebContents) {
+      const target = getDouyinWebContents();
+      return target && !target.isDestroyed() ? target : null;
+    }
+    const mainWin = getMainWindow();
+    return mainWin && !mainWin.isDestroyed() ? mainWin.webContents : null;
+  };
 
   const isTrustedSender = (senderId: number): boolean => {
     const mainWin = getMainWindow();
+    const targetWc = getTargetWebContents();
     const panelWin = getPanelWindow();
     if (mainWin && !mainWin.isDestroyed() && mainWin.webContents.id === senderId) {
+      return true;
+    }
+    if (targetWc && !targetWc.isDestroyed() && targetWc.id === senderId) {
       return true;
     }
     if (panelWin && !panelWin.isDestroyed() && panelWin.webContents.id === senderId) {
@@ -96,8 +117,8 @@ export function registerIpcHandlers(options: RegisterIpcOptions): () => void {
       };
     }
 
-    const mainWin = getMainWindow();
-    if (!mainWin || mainWin.isDestroyed()) {
+    const targetWc = getTargetWebContents();
+    if (!targetWc) {
       return {
         ok: false,
         activeThemeId: themeManager.getCurrentThemeId(),
@@ -107,7 +128,7 @@ export function registerIpcHandlers(options: RegisterIpcOptions): () => void {
       };
     }
 
-    return themeManager.applyTheme(mainWin.webContents, themeId);
+    return themeManager.applyTheme(targetWc, themeId);
   });
 
   ipcMain.handle(IpcChannels.THEMES_RESET, async (event) => {
@@ -121,8 +142,8 @@ export function registerIpcHandlers(options: RegisterIpcOptions): () => void {
       };
     }
 
-    const mainWin = getMainWindow();
-    if (!mainWin || mainWin.isDestroyed()) {
+    const targetWc = getTargetWebContents();
+    if (!targetWc) {
       return {
         ok: false,
         activeThemeId: themeManager.getCurrentThemeId(),
@@ -132,7 +153,7 @@ export function registerIpcHandlers(options: RegisterIpcOptions): () => void {
       };
     }
 
-    return themeManager.resetAll(mainWin.webContents);
+    return themeManager.resetAll(targetWc);
   });
 
   ipcMain.handle(IpcChannels.WINDOW_SET_MATERIAL, (event, material: unknown) => {
@@ -245,9 +266,9 @@ export function registerIpcHandlers(options: RegisterIpcOptions): () => void {
       applyNativeMaterial(getMainWindow(), updated.material);
     }
 
-    const mainWin = getMainWindow();
-    if (mainWin && !mainWin.isDestroyed()) {
-      await themeManager.applyAppearance(mainWin.webContents);
+    const targetWc = getTargetWebContents();
+    if (targetWc) {
+      await themeManager.applyAppearance(targetWc);
     }
 
     const snapshot = appearanceStore.getSnapshot();
@@ -287,9 +308,9 @@ export function registerIpcHandlers(options: RegisterIpcOptions): () => void {
       return { ok: false, error: imported.error, config: snapshot, snapshot };
     }
 
-    const mainWin = getMainWindow();
-    if (mainWin && !mainWin.isDestroyed()) {
-      await themeManager.applyAppearance(mainWin.webContents);
+    const targetWc = getTargetWebContents();
+    if (targetWc) {
+      await themeManager.applyAppearance(targetWc);
     }
 
     const snapshot = appearanceStore.getSnapshot();
@@ -303,9 +324,9 @@ export function registerIpcHandlers(options: RegisterIpcOptions): () => void {
     }
 
     appearanceStore.clearBackgroundImage();
-    const mainWin = getMainWindow();
-    if (mainWin && !mainWin.isDestroyed()) {
-      await themeManager.applyAppearance(mainWin.webContents);
+    const targetWc = getTargetWebContents();
+    if (targetWc) {
+      await themeManager.applyAppearance(targetWc);
     }
 
     const snapshot = appearanceStore.getSnapshot();
@@ -321,9 +342,9 @@ export function registerIpcHandlers(options: RegisterIpcOptions): () => void {
     appearanceStore.resetAppearance();
     applyNativeMaterial(getMainWindow(), DEFAULT_USER_APPEARANCE.material);
 
-    const mainWin = getMainWindow();
-    if (mainWin && !mainWin.isDestroyed()) {
-      await themeManager.applyAppearance(mainWin.webContents);
+    const targetWc = getTargetWebContents();
+    if (targetWc) {
+      await themeManager.applyAppearance(targetWc);
     }
 
     const snapshot = appearanceStore.getSnapshot();
@@ -332,15 +353,25 @@ export function registerIpcHandlers(options: RegisterIpcOptions): () => void {
   });
 
   const unsubscribeThemeChange = themeManager.onChange((activeThemeId) => {
+    const notified = new Set<number>();
+    const sendThemeChanged = (wc: WebContents | null | undefined): void => {
+      if (!wc || wc.isDestroyed() || notified.has(wc.id)) {
+        return;
+      }
+      notified.add(wc.id);
+      wc.send(IpcChannels.THEMES_CHANGED, activeThemeId);
+    };
+
     const panelWin = getPanelWindow();
     if (panelWin && !panelWin.isDestroyed()) {
-      panelWin.webContents.send(IpcChannels.THEMES_CHANGED, activeThemeId);
+      sendThemeChanged(panelWin.webContents);
       panelWin.webContents.send(IpcChannels.APPEARANCE_CHANGED, appearanceStore.getSnapshot());
     }
     const mainWin = getMainWindow();
     if (mainWin && !mainWin.isDestroyed()) {
-      mainWin.webContents.send(IpcChannels.THEMES_CHANGED, activeThemeId);
+      sendThemeChanged(mainWin.webContents);
     }
+    sendThemeChanged(getTargetWebContents());
   });
 
   return () => {

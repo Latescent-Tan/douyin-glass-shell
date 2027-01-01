@@ -265,11 +265,9 @@ export class ThemeManager {
     const safeDataUrl =
       rawDataUrl && SAFE_DATA_IMAGE_URL_PATTERN.test(rawDataUrl) ? rawDataUrl : null;
     const cssSize = mapBackgroundSize(appearance.backgroundFit);
-    const bgVarValue = safeDataUrl ? `url("${BG_DATA_URL_PLACEHOLDER}")` : 'none';
 
     const lines: string[] = [
       ':root {',
-      `  --dy-skin-bg-image: ${bgVarValue};`,
       `  --dy-skin-bg-opacity: ${appearance.backgroundOpacity};`,
       `  --dy-skin-blur: ${appearance.blurPx}px;`,
       `  --dy-skin-radius: ${appearance.borderRadiusPx}px;`,
@@ -282,68 +280,54 @@ export class ThemeManager {
     if (safeDataUrl) {
       lines.push(
         'html {',
-        '  background-image: var(--dy-skin-bg-image) !important;',
+        `  background-image: url("${BG_DATA_URL_PLACEHOLDER}") !important;`,
         '  background-position: center center !important;',
         '  background-repeat: no-repeat !important;',
         '  background-attachment: fixed !important;',
         '  background-size: var(--dy-skin-bg-size) !important;',
-        '  background-color: #0e0f14 !important;',
+        '  background-color: #0b0d14 !important;',
+        '}',
+        '',
+      );
+    } else {
+      lines.push(
+        'html {',
+        '  background: transparent !important;',
+        '  background-color: transparent !important;',
+        '}',
+        '',
+      );
+    }
+
+    // Only inject a minimal transparency pass when using the blank `default` theme with a custom photo.
+    // All styled themes own their layout/glass rules solely in `themes/<id>/style.css` (single source of truth).
+    if (this.currentThemeId === 'default' && safeDataUrl) {
+      lines.push(
+        'body {',
+        '  background-color: rgba(10, 12, 20, calc(var(--dy-skin-bg-opacity) * 0.42)) !important;',
+        '  min-height: 100vh !important;',
+        '}',
+        '',
+        '#root,',
+        '#dark,',
+        '#light,',
+        '#root > #dark,',
+        '#root > #light,',
+        '#root > #dark > div,',
+        '#root > #light > div,',
+        '#douyin-right-container,',
+        '#douyin-right-container > div,',
+        '#douyin-header,',
+        '#douyin-navigation,',
+        '#slidelist {',
+        '  background-color: transparent !important;',
+        '  background-image: none !important;',
         '}',
         '',
       );
     }
 
     lines.push(
-      'body {',
-      '  background-color: rgba(14, 15, 20, var(--dy-skin-bg-opacity)) !important;',
-      '  min-height: 100vh !important;',
-      '}',
-      '',
-      '#root,',
-      '#douyin-right-container,',
-      'main {',
-      '  background-color: transparent !important;',
-      '}',
-      '',
-      'header,',
-      '[role="banner"] {',
-      '  background-color: rgba(18, 20, 26, var(--dy-skin-bg-opacity)) !important;',
-      '  backdrop-filter: blur(var(--dy-skin-blur)) saturate(140%) !important;',
-      '  -webkit-backdrop-filter: blur(var(--dy-skin-blur)) saturate(140%) !important;',
-      '}',
-      '',
-      'nav,',
-      'aside,',
-      '[role="navigation"] {',
-      '  background-color: rgba(16, 18, 24, var(--dy-skin-bg-opacity)) !important;',
-      '  backdrop-filter: blur(var(--dy-skin-blur)) !important;',
-      '  -webkit-backdrop-filter: blur(var(--dy-skin-blur)) !important;',
-      '}',
-      '',
-      '[role="dialog"],',
-      '[role="menu"],',
-      '[role="listbox"] {',
-      '  background-color: rgba(20, 22, 30, calc(var(--dy-skin-bg-opacity) + 0.1)) !important;',
-      '  backdrop-filter: blur(var(--dy-skin-blur)) saturate(150%) !important;',
-      '  -webkit-backdrop-filter: blur(var(--dy-skin-blur)) saturate(150%) !important;',
-      '  border-radius: var(--dy-skin-radius) !important;',
-      '}',
-      '',
-      'video,',
-      'input[type="text"],',
-      'input[type="search"],',
-      'textarea,',
-      '[role="search"] {',
-      '  border-radius: var(--dy-skin-radius) !important;',
-      '}',
-      '',
-      'input[type="text"]:focus,',
-      'input[type="search"]:focus,',
-      'textarea:focus {',
-      '  outline-color: var(--dy-skin-accent) !important;',
-      '  border-color: var(--dy-skin-accent) !important;',
-      '}',
-      '',
       '::selection {',
       '  background-color: var(--dy-skin-accent);',
       '  color: #ffffff;',
@@ -357,17 +341,6 @@ export class ThemeManager {
       '  background: var(--dy-skin-accent);',
       '}',
     );
-
-    if (safeDataUrl) {
-      lines.push(
-        '',
-        'body > div,',
-        '#douyin-header,',
-        '[data-e2e="feed-active-video"] {',
-        '  background-color: transparent !important;',
-        '}',
-      );
-    }
 
     const templateCss = lines.join('\n');
     const filtered = validateAndFilterCss(templateCss);

@@ -345,10 +345,11 @@ export function validateAndFilterCss(
   const urlCalls = extractUrlCalls(normalized);
   for (const call of urlCalls) {
     const cleanTarget = call.target.trim().replace(/^(['"])(.*)\1$/, '$2').trim();
+    const precedingProp = getPrecedingPropertyName(normalized, call.index);
     if (
       allowPlaceholder &&
       cleanTarget === INTERNAL_BG_DATA_URL_PLACEHOLDER &&
-      getPrecedingPropertyName(normalized, call.index) === '--dy-skin-bg-image'
+      (precedingProp === '--dy-skin-bg-image' || precedingProp === 'background-image')
     ) {
       continue;
     }

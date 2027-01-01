@@ -1,0 +1,17 @@
+{
+  "id": "liquid-glass",
+  "name": "iOS 27 液态玻璃浮岛",
+  "version": "1.0.0",
+  "author": "official",
+  "description": "iOS 27 级全页面浮岛式液态玻璃，超通透折射侧边栏、镜面高光描边与柔和悬浮景深，纯 CSS 实现。",
+  "entryCss": "style.css",
+  "variables": {
+    "--dy-skin-bg-opacity": "0.42",
+    "--dy-skin-blur": "24px",
+    "--dy-skin-radius": "16px",
+    "--dy-skin-accent": "#38bdf8",
+    "--dy-skin-glass-rim": "rgba(255, 255, 255, 0.28)",
+    "--dy-skin-glass-highlight": "rgba(255, 255, 255, 0.42)"
+  },
+  "permissions": []
+}
