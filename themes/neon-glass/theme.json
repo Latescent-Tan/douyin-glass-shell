@@ -1,0 +1,18 @@
+{
+  "id": "neon-glass",
+  "name": "赛博霓虹毛玻璃",
+  "version": "1.0.0",
+  "author": "official",
+  "description": "赛博暗黑磨砂玻璃与霓虹双色发光边框，高对比度强调色视觉体验，纯 CSS 实现。",
+  "entryCss": "style.css",
+  "variables": {
+    "--dy-skin-bg-opacity": "0.58",
+    "--dy-skin-blur": "20px",
+    "--dy-skin-radius": "14px",
+    "--dy-skin-accent": "#00f0ff",
+    "--dy-skin-neon-secondary": "#ff2a85",
+    "--dy-skin-neon-glow": "rgba(0, 240, 255, 0.32)",
+    "--dy-skin-panel-border": "rgba(0, 240, 255, 0.28)"
+  },
+  "permissions": []
+}

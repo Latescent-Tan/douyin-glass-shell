@@ -12,38 +12,39 @@
   </head>
   <body>
     <header class="titlebar">
-      <div class="titlebar-title">
-        <span id="accent-dot" class="dot"></span>
-        <span>douyin-glass-shell</span>
+      <div class="titlebar-brand">
+        <span class="brand-orb"></span>
+        <span class="brand-title">Douyin Glass Shell</span>
+        <span id="active-theme-pill" class="active-pill">default</span>
       </div>
       <div class="window-actions">
-        <button id="btn-min" class="icon-btn" title="最小化主窗口">—</button>
-        <button id="btn-max" class="icon-btn" title="最大化/还原主窗口">□</button>
-        <button id="btn-hide-panel" class="icon-btn close" title="隐藏面板">×</button>
+        <button id="btn-min" class="icon-btn" type="button" title="最小化主窗口">—</button>
+        <button id="btn-max" class="icon-btn" type="button" title="最大化/还原主窗口">□</button>
+        <button id="btn-hide-panel" class="icon-btn close" type="button" title="隐藏面板">×</button>
       </div>
     </header>
 
     <main class="content">
-      <section class="section">
+      <section class="panel-card">
         <div class="section-header">
-          <h2>纯 CSS 皮肤</h2>
-          <span class="hint">无刷新热切换</span>
+          <h2>主题皮肤</h2>
+          <span class="hint">CSS-Only · 无刷新热切换</span>
         </div>
         <div id="theme-list" class="theme-list"></div>
       </section>
 
-      <section class="section">
+      <section class="panel-card">
         <div class="section-header">
-          <h2>自定义背景</h2>
+          <h2>自定义背景照片</h2>
           <span class="hint">PNG / JPG / WEBP / GIF</span>
         </div>
 
         <div id="bg-preview" class="bg-preview empty">
-          <span id="bg-preview-label" class="bg-preview-label">未设置自定义背景图</span>
+          <span id="bg-preview-label" class="bg-preview-label">点击下方按钮选择本地照片</span>
         </div>
 
         <div class="bg-actions">
-          <button id="btn-pick-bg" class="primary-btn" type="button">选择本地图片</button>
+          <button id="btn-pick-bg" class="primary-btn" type="button">选择本地照片</button>
           <button id="btn-clear-bg" class="secondary-btn" type="button" disabled>清除背景</button>
         </div>
 
@@ -55,18 +56,18 @@
         </div>
       </section>
 
-      <section class="section">
+      <section class="panel-card">
         <div class="section-header">
           <h2>实时外观微调</h2>
-          <span class="hint">拖动即时生效</span>
+          <span class="hint">50ms 节流即时生效</span>
         </div>
 
         <div class="control-item">
           <div class="control-label">
-            <span>遮罩浓度 / 不透明度</span>
+            <span>背景不透明度 / 遮罩浓度</span>
             <span id="val-opacity" class="control-value">65%</span>
           </div>
-          <input id="slider-opacity" type="range" min="5" max="98" step="1" value="65" />
+          <input id="slider-opacity" type="range" min="0" max="100" step="1" value="65" />
         </div>
 
         <div class="control-item">
@@ -85,19 +86,71 @@
           <input id="slider-radius" type="range" min="0" max="24" step="1" value="12" />
         </div>
 
-        <div class="control-item color-row">
-          <span>主题强调色</span>
-          <div class="color-picker-wrap">
-            <span id="val-accent" class="control-value">#fe2c55</span>
-            <input id="input-accent" type="color" value="#fe2c55" aria-label="主题强调色" />
+        <div class="control-item accent-block">
+          <div class="control-label">
+            <span>主题强调色</span>
+            <div class="color-picker-wrap">
+              <span id="val-accent" class="control-value">#fe2c55</span>
+              <input id="input-accent" type="color" value="#fe2c55" aria-label="主题强调色" />
+            </div>
+          </div>
+          <div class="accent-presets" role="group" aria-label="预设强调色">
+            <button
+              class="accent-dot"
+              type="button"
+              data-accent="#fe2c55"
+              title="抖音红 #fe2c55"
+              aria-label="抖音红"
+              style="--dot-color: #fe2c55"
+            ></button>
+            <button
+              class="accent-dot"
+              type="button"
+              data-accent="#00f0ff"
+              title="赛博青 #00f0ff"
+              aria-label="赛博青"
+              style="--dot-color: #00f0ff"
+            ></button>
+            <button
+              class="accent-dot"
+              type="button"
+              data-accent="#a855f7"
+              title="霓虹紫 #a855f7"
+              aria-label="霓虹紫"
+              style="--dot-color: #a855f7"
+            ></button>
+            <button
+              class="accent-dot"
+              type="button"
+              data-accent="#10b981"
+              title="极光绿 #10b981"
+              aria-label="极光绿"
+              style="--dot-color: #10b981"
+            ></button>
+            <button
+              class="accent-dot"
+              type="button"
+              data-accent="#f59e0b"
+              title="琥珀金 #f59e0b"
+              aria-label="琥珀金"
+              style="--dot-color: #f59e0b"
+            ></button>
+            <button
+              class="accent-dot"
+              type="button"
+              data-accent="#3b82f6"
+              title="晴空蓝 #3b82f6"
+              aria-label="晴空蓝"
+              style="--dot-color: #3b82f6"
+            ></button>
           </div>
         </div>
       </section>
 
-      <section class="section">
+      <section class="panel-card">
         <div class="section-header">
-          <h2>Windows 材质</h2>
-          <span class="hint">Win11 原生</span>
+          <h2>窗口材质</h2>
+          <span class="hint">Win11 原生 DWM</span>
         </div>
         <div class="segmented-row">
           <button class="seg-btn" data-material="mica" type="button">Mica</button>
@@ -109,8 +162,10 @@
 
     <footer class="footer">
       <div class="footer-actions">
-        <button id="btn-reset-appearance" class="secondary-btn" type="button">重置外观参数</button>
-        <button id="btn-reset" class="reset-btn" type="button">一键还原 (Ctrl+Shift+R)</button>
+        <button id="btn-reset-appearance" class="secondary-btn" type="button">重置外观</button>
+        <button id="btn-reset" class="safety-reset-btn" type="button">
+          一键恢复默认（Ctrl+Shift+R）
+        </button>
       </div>
       <div id="status-text" class="status-text">就绪</div>
     </footer>

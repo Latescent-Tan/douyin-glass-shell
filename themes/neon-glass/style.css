@@ -1,0 +1,146 @@
+/*
+ * neon-glass — 赛博霓虹暗黑毛玻璃官方皮肤（纯 CSS）
+ * 仅使用 --dy-skin-* 变量与语义化 / ARIA / data-e2e 选择器，不含任何 JS 或远程资源。
+ */
+
+html {
+  color-scheme: dark;
+}
+
+body {
+  background-color: rgba(8, 10, 20, var(--dy-skin-bg-opacity)) !important;
+  background-image:
+    radial-gradient(circle at 14% 12%, rgba(0, 240, 255, 0.14), transparent 42%),
+    radial-gradient(circle at 86% 88%, rgba(255, 42, 133, 0.14), transparent 44%) !important;
+  color: rgba(241, 245, 249, 0.98);
+  min-height: 100vh;
+}
+
+/* 保持根容器透明，让赛博暗光、Mica 材质与自定义背景照片自然叠加 */
+#root,
+#douyin-right-container,
+#douyin-header,
+body > div,
+main,
+[data-e2e="feed-active-video"] {
+  background-color: transparent !important;
+}
+
+/* 顶部霓虹磨砂栏：可拖拽 + 底部青色微光分隔线 */
+header,
+[role="banner"] {
+  background-color: rgba(10, 12, 24, var(--dy-skin-bg-opacity)) !important;
+  backdrop-filter: blur(var(--dy-skin-blur)) saturate(170%) !important;
+  -webkit-backdrop-filter: blur(var(--dy-skin-blur)) saturate(170%) !important;
+  border-bottom: 1px solid var(--dy-skin-panel-border) !important;
+  box-shadow: 0 4px 20px var(--dy-skin-neon-glow) !important;
+  -webkit-app-region: drag;
+}
+
+header a,
+header button,
+header input,
+header [role="button"],
+header [role="search"],
+[role="banner"] a,
+[role="banner"] button,
+[role="banner"] input,
+[role="banner"] [role="button"] {
+  -webkit-app-region: no-drag;
+}
+
+/* 侧边导航栏：深色玻璃与右侧霓虹边沿发光 */
+nav,
+aside,
+[role="navigation"] {
+  background-color: rgba(9, 11, 22, var(--dy-skin-bg-opacity)) !important;
+  backdrop-filter: blur(var(--dy-skin-blur)) saturate(165%) !important;
+  -webkit-backdrop-filter: blur(var(--dy-skin-blur)) saturate(165%) !important;
+  border-right: 1px solid var(--dy-skin-panel-border) !important;
+  box-shadow: 2px 0 18px rgba(0, 240, 255, 0.14) !important;
+}
+
+nav a,
+aside a,
+[role="navigation"] a,
+header a,
+[role="banner"] a {
+  text-shadow: 0 0 8px rgba(0, 240, 255, 0.25), 0 1px 2px rgba(0, 0, 0, 0.6);
+  transition: color 0.18s ease, text-shadow 0.18s ease;
+}
+
+nav a:hover,
+aside a:hover,
+[role="navigation"] a:hover,
+header a:hover,
+[role="banner"] a:hover {
+  color: var(--dy-skin-accent) !important;
+  text-shadow: 0 0 12px var(--dy-skin-neon-glow) !important;
+}
+
+/* 弹窗、菜单、列表框：高对比霓虹边框与深层景深阴影 */
+[role="dialog"],
+[role="menu"],
+[role="listbox"] {
+  background-color: rgba(11, 13, 28, calc(var(--dy-skin-bg-opacity) + 0.16)) !important;
+  backdrop-filter: blur(var(--dy-skin-blur)) saturate(180%) !important;
+  -webkit-backdrop-filter: blur(var(--dy-skin-blur)) saturate(180%) !important;
+  border: 1px solid var(--dy-skin-panel-border) !important;
+  border-radius: var(--dy-skin-radius) !important;
+  box-shadow:
+    0 14px 36px rgba(0, 0, 0, 0.62),
+    0 0 18px var(--dy-skin-neon-glow) !important;
+}
+
+/* 搜索框与输入控件 */
+input[type="text"],
+input[type="search"],
+textarea,
+[role="search"] {
+  border-radius: var(--dy-skin-radius) !important;
+  border: 1px solid rgba(0, 240, 255, 0.2) !important;
+}
+
+input[type="text"]:focus,
+input[type="search"]:focus,
+textarea:focus {
+  outline: none !important;
+  border-color: var(--dy-skin-accent) !important;
+  box-shadow: 0 0 0 2px rgba(0, 240, 255, 0.25), 0 0 14px var(--dy-skin-neon-glow) !important;
+}
+
+/* 视频容器：柔和圆角与霓虹微光描边 */
+video {
+  border-radius: var(--dy-skin-radius) !important;
+  box-shadow: 0 0 22px rgba(0, 240, 255, 0.16) !important;
+}
+
+/* 文本选中与键盘焦点 */
+::selection {
+  background-color: var(--dy-skin-neon-secondary);
+  color: #ffffff;
+}
+
+:focus-visible {
+  outline: 2px solid var(--dy-skin-accent) !important;
+  outline-offset: 2px;
+}
+
+/* 赛博双色渐变滚动条 */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: rgba(8, 10, 20, 0.35);
+}
+
+::-webkit-scrollbar-thumb {
+  background: linear-gradient(180deg, var(--dy-skin-accent), var(--dy-skin-neon-secondary));
+  border-radius: 999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  box-shadow: 0 0 10px var(--dy-skin-neon-glow);
+}
