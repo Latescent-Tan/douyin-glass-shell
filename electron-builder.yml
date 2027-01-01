@@ -1,0 +1,30 @@
+appId: com.opensource.douyin-glass-shell
+productName: Douyin Glass Shell
+
+directories:
+  output: release
+
+files:
+  - dist/**/*
+  - package.json
+
+extraResources:
+  - from: themes
+    to: themes
+
+win:
+  target:
+    - target: nsis
+      arch:
+        - x64
+    - target: portable
+      arch:
+        - x64
+
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  artifactName: douyin-glass-shell-${version}-win-${arch}-setup.${ext}
+
+portable:
+  artifactName: douyin-glass-shell-${version}-win-${arch}-portable.${ext}
